@@ -17,34 +17,39 @@ _LOGGER = logging.getLogger(__name__)
 async def async_fetch_prices(
     hass: HomeAssistant,
     source: str,
+    days: list[datetime],
     *,
     nordpool_entry: str = "",
     nordpool_area: str = "",
     tibber_home: str = "",
 ) -> list[PriceSlot]:
-    """Prices for today and tomorrow (tomorrow only once published).
+    """Prices for the given days (each a local midnight). A day that is
+    not published yet gives no slots.
 
     Prices are per kWh in the source's currency. Tibber gives the price
     you pay including taxes; Nord Pool gives the spot price.
     """
-    today = dt_util.start_of_local_day()
+    if not days:
+        return []
     if source == PRICE_TIBBER:
-        return await _tibber(hass, today, tibber_home)
+        end = dt_util.start_of_local_day(max(days) + timedelta(hours=36))
+        return await _tibber(hass, min(days), end, tibber_home)
     if source == PRICE_NORDPOOL:
         slots: list[PriceSlot] = []
-        for day in (today, today + timedelta(days=1)):
+        for day in days:
             slots += await _nordpool(hass, day, nordpool_entry, nordpool_area)
         return slots
     return []
 
 
-async def _tibber(hass: HomeAssistant, today: datetime, home: str) -> list[PriceSlot]:
-    end = today + timedelta(days=2)
+async def _tibber(
+    hass: HomeAssistant, start: datetime, end: datetime, home: str
+) -> list[PriceSlot]:
     resp = await hass.services.async_call(
         "tibber",
         "get_prices",
         {
-            "start": today.strftime("%Y-%m-%d %H:%M:%S"),
+            "start": start.strftime("%Y-%m-%d %H:%M:%S"),
             "end": end.strftime("%Y-%m-%d %H:%M:%S"),
         },
         blocking=True,

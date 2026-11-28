@@ -22,7 +22,9 @@ _KEYS = {
     "smart_charging": "smart_charging",
 }
 
-DISCONNECTED = {"disconnected", "offline", STATE_UNAVAILABLE, STATE_UNKNOWN}
+# Statuses that say nothing about the cable: the charger has lost its
+# cloud connection, or the Easee integration has no data (yet).
+STATUS_UNKNOWN = {"offline", STATE_UNAVAILABLE, STATE_UNKNOWN}
 
 
 class EaseeCharger:
@@ -64,8 +66,16 @@ class EaseeCharger:
         return st.state if st else None
 
     @property
-    def connected(self) -> bool:
-        return self.status not in DISCONNECTED and self.status is not None
+    def plugged(self) -> bool | None:
+        """True if a car is plugged in, False if not, None if unknown.
+
+        Unknown must not be taken as unplugged: the charger keeps
+        charging through a cloud dropout or a Home Assistant restart.
+        """
+        status = self.status
+        if status is None or status in STATUS_UNKNOWN:
+            return None
+        return status != "disconnected"
 
     @property
     def reason(self) -> str | None:

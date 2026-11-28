@@ -19,10 +19,13 @@ from homeassistant.util import dt as dt_util
 
 from .charger import EaseeCharger
 from .const import (
+    COMMAND_RETRY_MAX,
+    COMMAND_RETRY_MIN,
     CONF_BATTERY_KWH,
     CONF_CHARGER_DEVICE,
     CONF_EFFICIENCY,
     CONF_FALLBACK_KWH,
+    CONF_FIXED_PRICE,
     CONF_GRID_FEE_DAY,
     CONF_GRID_FEE_NIGHT,
     CONF_GRID_POWER,
@@ -33,43 +36,43 @@ from .const import (
     CONF_NORDPOOL_ENTRY,
     CONF_PERIOD_MINUTES,
     CONF_PHASES,
-    CONF_FIXED_PRICE,
     CONF_PRICE_REGIME,
     CONF_PRICE_SOURCE,
-    CONF_SUBSIDY_THRESHOLD,
-    REGIME_FIXED,
-    REGIME_SPOT,
-    SUBSIDY_RATE,
     CONF_SOC_SENSOR,
+    CONF_SUBSIDY_THRESHOLD,
     CONF_TIBBER_HOME,
     CONF_VOLTS,
     CONTROL_INTERVAL,
+    DEFAULTS,
     DEFAULT_DEPARTURE,
     DEFAULT_PERIOD_LIMIT_KWH,
     DEFAULT_TARGET_SOC,
-    DEFAULTS,
     METER_STALE_AFTER,
     MODE_NOW,
     MODE_OFF,
     MODE_PAUSE,
     MODE_SMART,
     PRICE_NONE,
-    PRICE_REFRESH_MINUTES,
+    PRICE_NORDPOOL,
+    REGIME_FIXED,
+    REGIME_SPOT,
     RESUME_AFTER,
     RESUME_MIN_INTERVAL,
-    SMART_SWITCH_RETRY,
     RESYNC_AFTER,
+    SMART_SWITCH_RETRY,
     ST_CHARGING,
     ST_DISCONNECTED,
     ST_DONE,
     ST_ERROR,
     ST_LIMITED,
-    ST_NO_PRICES,
     ST_NOT_CONTROLLED,
+    ST_NO_PRICES,
     ST_PAUSED,
     ST_PEAK_PAUSE,
     ST_STALE_METER,
     ST_WAITING,
+    SUBSIDY_RATE,
+    TOMORROW_PRICES_FROM,
 )
 from .meter import PeriodMeter
 from .planner import (
@@ -114,7 +117,9 @@ class LadbradorController:
 
         # Runtime state
         self.prices: list[PriceSlot] = []
-        self.prices_fetched: datetime | None = None
+        # Spot prices as fetched, from yesterday onwards
+        self._spot: list[PriceSlot] = []
+        self._warned_no_prices = False
         self.plan: Plan = Plan()
         self.status: str = ST_DISCONNECTED
         self.setpoint: int | None = None
@@ -126,10 +131,18 @@ class LadbradorController:
         self.energy_needed_kwh: float = 0.0
         self.last_error: str | None = None
 
-        self._last_change = 0.0
-        self._last_command = 0.0
-        self._last_resume = 0.0
-        self._last_smart_switch = -SMART_SWITCH_RETRY
+        self._mono = monotonic_time.monotonic  # replaced in tests
+        never = float("-inf")
+        self._last_change = never
+        self._last_command = never
+        self._last_resume = never
+        self._last_smart_switch = never
+        # Failed charger commands: count, and when the next try is allowed
+        self._failures = 0
+        self._last_attempt = never
+        self._retry_at = never
+        # Set before a reload (settings changed): keep the charger as it is
+        self.reloading = False
         self._stuck_since: float | None = None
         self._connected = False
         self.meter = PeriodMeter(self.period)
@@ -160,6 +173,14 @@ class LadbradorController:
                 self.hass, self._on_tick, timedelta(seconds=CONTROL_INTERVAL)
             ),
             async_track_time_change(self.hass, self._on_slot, minute=[0, 15, 30, 45], second=5),
+            # First try for tomorrow's prices; _on_slot retries each quarter.
+            async_track_time_change(
+                self.hass,
+                self._on_slot,
+                hour=TOMORROW_PRICES_FROM[0],
+                minute=TOMORROW_PRICES_FROM[1],
+                second=30,
+            ),
         ]
         await self.async_refresh_prices()
 
@@ -167,6 +188,9 @@ class LadbradorController:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+        if self.reloading:
+            # The new controller takes over at the current setpoint.
+            return
         await self._release()
         await self._sync_smart_switch(False, force=True)
 
@@ -202,7 +226,7 @@ class LadbradorController:
 
     async def async_set_mode(self, mode: str) -> None:
         self.mode = mode
-        self._last_change = 0.0  # act on a user's choice at once
+        self._last_change = float("-inf")  # act on a user's choice at once
         if mode == MODE_OFF:
             await self._release()
         await self._control(force=True)
@@ -240,7 +264,7 @@ class LadbradorController:
             self.hass.async_create_task(self._control(force=True))
             return
         # The meter updates every few seconds; react at most every 5 s.
-        mono = monotonic_time.monotonic()
+        mono = self._mono()
         if mono - self._last_event_control < 5:
             return
         self._last_event_control = mono
@@ -249,67 +273,105 @@ class LadbradorController:
     async def _on_tick(self, _now: datetime) -> None:
         await self._control()
 
-    async def _on_slot(self, now: datetime) -> None:
-        if (
-            self.prices_fetched is None
-            or now - self.prices_fetched >= timedelta(minutes=PRICE_REFRESH_MINUTES)
-            or not self._has_tomorrow(now)
-        ):
-            await self.async_refresh_prices()
-        else:
-            self.replan()
-            await self._control(force=True)
+    async def _on_slot(self, _now: datetime) -> None:
+        await self.async_refresh_prices()
 
-    def _has_tomorrow(self, now: datetime) -> bool:
-        tomorrow = dt_util.start_of_local_day(now) + timedelta(days=1)
-        return any(p.start >= tomorrow for p in self.prices)
+    @property
+    def _regime(self) -> str:
+        return self.cfg.get(CONF_PRICE_REGIME, REGIME_SPOT)
 
-    async def async_refresh_prices(self) -> None:
+    @property
+    def _price_free(self) -> bool:
+        """Spot contract without a price source: charge at once."""
+        return self._regime == REGIME_SPOT and self.cfg[CONF_PRICE_SOURCE] == PRICE_NONE
+
+    @property
+    def _needs_spot(self) -> bool:
+        """Spot contracts plan by spot price. Fixed price needs the raw
+        spot price for strømstønad, which only Nord Pool gives."""
         source = self.cfg[CONF_PRICE_SOURCE]
-        regime = self.cfg.get(CONF_PRICE_REGIME, REGIME_SPOT)
-        if regime != REGIME_SPOT:
+        if self._regime == REGIME_SPOT:
+            return source != PRICE_NONE
+        return self._regime == REGIME_FIXED and source == PRICE_NORDPOOL
+
+    @property
+    def currency(self) -> str:
+        """Currency of the planned cost."""
+        if self._needs_spot and self.cfg[CONF_PRICE_SOURCE] == PRICE_NORDPOOL:
+            entry = self.hass.config_entries.async_get_entry(self.cfg.get(CONF_NORDPOOL_ENTRY, ""))
+            if entry and entry.data.get("currency"):
+                return entry.data["currency"]
+        return self.hass.config.currency
+
+    def _spot_covers(self, day: datetime) -> bool:
+        end = dt_util.start_of_local_day(day + timedelta(hours=36))
+        return any(day <= p.start < end for p in self._spot)
+
+    async def _async_fetch_spot(self, now: datetime) -> None:
+        """Fetch the days that are missing. Today's prices never change,
+        so they are fetched once. Tomorrow's are asked for from a few
+        minutes past 13:00, then every 15 minutes until they arrive."""
+        today = dt_util.start_of_local_day(now)
+        tomorrow = dt_util.start_of_local_day(today + timedelta(hours=36))
+        local = dt_util.as_local(now)
+        days = []
+        if not self._spot_covers(today):
+            days.append(today)
+        if not self._spot_covers(tomorrow) and (local.hour, local.minute) >= TOMORROW_PRICES_FROM:
+            days.append(tomorrow)
+        if not days:
+            return
+        source = self.cfg[CONF_PRICE_SOURCE]
+        try:
+            new = await async_fetch_prices(
+                self.hass,
+                source,
+                days,
+                nordpool_entry=self.cfg.get(CONF_NORDPOOL_ENTRY, ""),
+                nordpool_area=self.cfg.get(CONF_NORDPOOL_AREA, ""),
+                tibber_home=self.cfg.get(CONF_TIBBER_HOME, ""),
+            )
+        except Exception as err:  # noqa: BLE001
+            new = []
+            _LOGGER.debug("Could not fetch prices from %s: %s", source, err)
+        # Keep yesterday: its prices are the estimate for hours that are
+        # not published yet.
+        keep_from = today - timedelta(days=1)
+        fetched = {p.start for p in new}
+        merged = [p for p in self._spot if p.start >= keep_from and p.start not in fetched]
+        self._spot = sorted(merged + [p for p in new if p.start >= keep_from], key=lambda p: p.start)
+        if self._spot_covers(today):
+            self._warned_no_prices = False
+        elif not self._warned_no_prices:
+            self._warned_no_prices = True
+            _LOGGER.warning("No prices for today from %s; trying again every 15 minutes", source)
+
+    def _build_prices(self, now: datetime) -> None:
+        """The prices to plan with: energy price plus grid fee."""
+        if self._regime == REGIME_SPOT:
+            prices = average_per_period(self._spot, int(self.cfg[CONF_PERIOD_MINUTES]))
+        else:
             # Norgespris or fixed price: the same energy price every hour.
             # With a fixed price, strømstønad makes hours with a high spot
             # price cheaper. Norgespris covers, and strømstønad is paid
             # for, 5,000 kWh a month; few households get near it.
-            start = dt_util.start_of_local_day()
-            end = start + timedelta(days=2)
+            start = dt_util.start_of_local_day(now)
+            end = dt_util.start_of_local_day(start + timedelta(hours=60))
             fixed = float(self.cfg[CONF_FIXED_PRICE])
-            prices = flat_prices(start, end, fixed)
-            if regime == REGIME_FIXED and source != PRICE_NONE:
-                try:
-                    spot = await async_fetch_prices(
-                        self.hass,
-                        source,
-                        nordpool_entry=self.cfg.get(CONF_NORDPOOL_ENTRY, ""),
-                        nordpool_area=self.cfg.get(CONF_NORDPOOL_AREA, ""),
-                        tibber_home=self.cfg.get(CONF_TIBBER_HOME, ""),
-                    )
-                except Exception as err:  # noqa: BLE001
-                    _LOGGER.warning("Could not fetch spot prices from %s: %s", source, err)
-                    spot = []
+            if self._needs_spot:
                 # Strømstønad is computed from each hour's spot price.
-                spot = average_per_period(spot, 60)
+                spot = average_per_period(self._spot, 60)
                 threshold = float(self.cfg.get(CONF_SUBSIDY_THRESHOLD, DEFAULTS[CONF_SUBSIDY_THRESHOLD]))
                 prices = subsidised_fixed_prices(spot, start, end, fixed, threshold, SUBSIDY_RATE)
-            self.prices = [self._with_grid_fee(p) for p in prices]
-            self.prices_fetched = dt_util.now()
-        elif source != PRICE_NONE:
-            try:
-                prices = await async_fetch_prices(
-                    self.hass,
-                    source,
-                    nordpool_entry=self.cfg.get(CONF_NORDPOOL_ENTRY, ""),
-                    nordpool_area=self.cfg.get(CONF_NORDPOOL_AREA, ""),
-                    tibber_home=self.cfg.get(CONF_TIBBER_HOME, ""),
-                )
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.warning("Could not fetch prices from %s: %s", source, err)
-                prices = []
-            if prices:
-                prices = average_per_period(prices, int(self.cfg[CONF_PERIOD_MINUTES]))
-                self.prices = [self._with_grid_fee(p) for p in prices]
-                self.prices_fetched = dt_util.now()
+            else:
+                prices = flat_prices(start, end, fixed)
+        self.prices = [self._with_grid_fee(p) for p in prices]
+
+    async def async_refresh_prices(self) -> None:
+        now = dt_util.now()
+        if self._needs_spot:
+            await self._async_fetch_spot(now)
+        self._build_prices(now)
         self.replan()
         await self._control(force=True)
 
@@ -340,17 +402,28 @@ class LadbradorController:
     def charge_power_kw(self) -> float:
         """Charging power to plan with: charger max, less what the
         period limit leaves after the usual house load."""
-        charger_kw = self.reg.max_amps * self.watts_per_amp / 1000
+        charger_kw = self._max_amps() * self.watts_per_amp / 1000
         limit_kw = self.period_limit_kwh / (self.period.total_seconds() / 3600) * self.reg.margin
         house_kw = (self.house_avg_w if self.house_avg_w is not None else self.house_w) / 1000
         min_kw = self.reg.min_amps * self.watts_per_amp / 1000
         return max(min_kw, min(charger_kw, limit_kw - house_kw))
 
+    def _max_amps(self) -> int:
+        """The configured maximum, but never above the charger's own."""
+        cap = self.charger.max_limit
+        return min(self.reg.max_amps, cap) if cap else self.reg.max_amps
+
+    def _cap(self, amps: int) -> int:
+        top = self._max_amps()
+        if amps <= top:
+            return amps
+        return top if top >= self.reg.min_amps else 0
+
     @callback
     def replan(self) -> None:
         now = dt_util.now()
         self.energy_needed_kwh = self.compute_energy_needed()
-        if not self.charger.connected:
+        if not self._connected:
             self.plan = Plan()
         else:
             dep = next_departure(now, self.departure.hour, self.departure.minute)
@@ -366,25 +439,30 @@ class LadbradorController:
             return
         self._busy = True
         try:
-            await self._control_inner(force)
+            await self._control_inner()
         except Exception as err:  # noqa: BLE001
-            self.last_error = str(err)
+            self.last_error = _describe(err)
             self.status = ST_ERROR
-            _LOGGER.warning("Charging control failed: %s", err)
+            _LOGGER.warning("Charging control failed: %s", self.last_error)
         finally:
             self._busy = False
             self._notify(always=force)
 
-    async def _control_inner(self, force: bool) -> None:
+    async def _control_inner(self) -> None:
         now = dt_util.now()
-        mono = monotonic_time.monotonic()
+        mono = self._mono()
         self._update_meter(now)
         self._learn_watts_per_amp()
 
-        connected = self.charger.connected
+        # Unknown charger status (cloud dropout, restart): assume the cable
+        # is where it was, and keep regulating a session that was running.
+        plugged = self.charger.plugged
+        connected = self._connected if plugged is None else plugged
         if connected != self._connected:
             self._connected = connected
             if connected:
+                # New session: nothing delivered yet.
+                self._kwh_since_soc = 0.0
                 self.replan()
             else:
                 # Session over: one-shot modes go back to smart.
@@ -402,8 +480,10 @@ class LadbradorController:
         if not connected:
             self.status = ST_DISCONNECTED
             # Leave the charger at full current so it charges normally
-            # if Home Assistant is down at the next plug-in.
-            await self._release()
+            # if Home Assistant is down at the next plug-in. Only when the
+            # charger says the car is unplugged, not when it says nothing.
+            if plugged is False:
+                await self._release()
             return
 
         self._controlling = True
@@ -414,7 +494,8 @@ class LadbradorController:
         soc = self.soc()
         car_full = self.charger.status == "completed"
         reached = soc is not None and soc >= self.target_soc and self.mode != MODE_NOW
-        no_prices = not self.prices and self.cfg[CONF_PRICE_SOURCE] != PRICE_NONE
+        price_free = self._price_free
+        no_prices = not self.prices and not price_free
         if self.mode == MODE_PAUSE:
             want, base_status = False, ST_PAUSED
         elif car_full:
@@ -426,32 +507,40 @@ class LadbradorController:
             want, base_status = False, ST_DONE
         elif self.mode == MODE_NOW:
             want, base_status = True, ST_CHARGING
-        elif no_prices or self.cfg[CONF_PRICE_SOURCE] == PRICE_NONE:
+        elif no_prices or price_free:
             want = True
             base_status = ST_NO_PRICES if no_prices else ST_CHARGING
         else:
             want = self.plan.active(now) or (
                 not self.plan.slots and self.energy_needed_kwh > 0
             )
-            base_status = ST_CHARGING if want else ST_WAITING
+            if want:
+                base_status = ST_CHARGING
+            else:
+                # Without a battery sensor: the planned energy is delivered.
+                base_status = ST_DONE if self.energy_needed_kwh <= 0 else ST_WAITING
 
         # How much may we draw?
         stale = self._meter_stale(now)
-        if not want:
-            target = 0
         hard_target: int | None = None
         if not want:
             target = 0
-        elif stale:
-            target = self.reg.min_amps
         else:
-            seconds_left = (self._period_end(now) - now).total_seconds()
+            seconds_left = (self._period_end() - now).total_seconds()
             args = (self.period_limit_kwh, self.period_used_kwh, seconds_left, self.house_w)
             watts = allowed_charger_watts(*args, self.reg.margin)
-            target = desired_amps(watts, self.watts_per_amp, self.reg)
+            target = self._cap(desired_amps(watts, self.watts_per_amp, self.reg))
             # Amps that end the period exactly at the limit: above this,
             # waiting out the down delay would break the limit.
-            hard_target = desired_amps(allowed_charger_watts(*args, 1.0), self.watts_per_amp, self.reg)
+            hard_target = self._cap(
+                desired_amps(allowed_charger_watts(*args, 1.0), self.watts_per_amp, self.reg)
+            )
+            if stale:
+                # No fresh readings: the count runs on the last known load.
+                # Charge at the minimum current at most, pause if that
+                # count says the budget is spent, and lower at once.
+                target = min(target, self.reg.min_amps)
+                hard_target = target
         self.desired = target
 
         since = mono - self._last_change
@@ -467,7 +556,10 @@ class LadbradorController:
             and actual != self.setpoint
             and mono - self._last_command > RESYNC_AFTER
         )
-        if new != self.setpoint or resync:
+        pending = new != self.setpoint or resync
+        if not pending:
+            self._failures = 0
+        elif self._may_send(mono, lowering=new < self.setpoint):
             _LOGGER.debug(
                 "Set %s A (was %s, actual %s): want=%s target=%s mode=%s status=%s "
                 "plan_active=%s slots=%d prices=%d used=%.2f house=%.0f",
@@ -475,11 +567,11 @@ class LadbradorController:
                 self.charger.status, self.plan.active(now), len(self.plan.slots),
                 len(self.prices), self.period_used_kwh, self.house_w,
             )
-            await self.charger.async_set_current(new)
-            if new != self.setpoint:
-                self._last_change = mono
-            self._last_command = mono
-            self.setpoint = new
+            if await self._send_current(new, mono):
+                if new != self.setpoint:
+                    self._last_change = mono
+                self._last_command = mono
+                self.setpoint = new
 
         await self._maybe_resume(mono)
 
@@ -488,11 +580,42 @@ class LadbradorController:
             self.status = ST_STALE_METER
         elif charging and target == 0:
             self.status = ST_PEAK_PAUSE
-        elif charging and target < self.reg.max_amps and base_status == ST_CHARGING:
+        elif charging and target < self._max_amps() and base_status == ST_CHARGING:
             self.status = ST_LIMITED
         else:
             self.status = base_status
-        self.last_error = None
+        if self._failures:
+            # The charger does not take commands; last_error says why.
+            self.status = ST_ERROR
+        else:
+            self.last_error = None
+
+    def _may_send(self, mono: float, lowering: bool) -> bool:
+        """After a failed command, wait before the next try. Lowering the
+        current protects the energy limit, so it waits the shortest."""
+        if not self._failures:
+            return True
+        if lowering:
+            return mono - self._last_attempt >= COMMAND_RETRY_MIN
+        return mono >= self._retry_at
+
+    async def _send_current(self, amps: int, mono: float) -> bool:
+        self._last_attempt = mono
+        try:
+            await self.charger.async_set_current(amps)
+        except Exception as err:  # noqa: BLE001 - Easee cloud or integration down
+            self._failures += 1
+            delay = min(COMMAND_RETRY_MAX, COMMAND_RETRY_MIN * 2 ** (self._failures - 1))
+            self._retry_at = mono + delay
+            self.last_error = _describe(err)
+            log = _LOGGER.warning if self._failures == 1 else _LOGGER.debug
+            log(
+                "Could not set the charger limit to %s A (try %d): %s",
+                amps, self._failures, self.last_error,
+            )
+            return False
+        self._failures = 0
+        return True
 
     async def _maybe_resume(self, mono: float) -> None:
         """Easee sometimes stays in awaiting_start after the limit is
@@ -523,14 +646,14 @@ class LadbradorController:
         state = self.charger.smart_charging
         if state is None or state == on:
             return
-        mono = monotonic_time.monotonic()
+        mono = self._mono()
         if not force and mono - self._last_smart_switch < SMART_SWITCH_RETRY:
             return
         self._last_smart_switch = mono
         try:
             await self.charger.async_set_smart_charging(on)
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Could not set Easee smart charging switch: %s", err)
+            _LOGGER.warning("Could not set Easee smart charging switch: %s", _describe(err))
 
     async def _release(self) -> None:
         """Hand the charger back at full current."""
@@ -542,12 +665,12 @@ class LadbradorController:
             try:
                 await self.charger.async_set_current(full)
             except Exception as err:  # noqa: BLE001
-                _LOGGER.warning("Could not restore charger limit: %s", err)
+                _LOGGER.warning("Could not restore charger limit: %s", _describe(err))
         self.setpoint = None
 
     # ------------------------------------------------------------ metering
 
-    def _period_end(self, now: datetime) -> datetime:
+    def _period_end(self) -> datetime:
         return dt_util.utc_from_timestamp(self.meter.start_ts + self.meter.period_s)
 
     async def _async_seed_meter(self) -> None:
@@ -623,6 +746,11 @@ class LadbradorController:
             ratio = watts / amps
             if 100 < ratio < 1000:
                 self.watts_per_amp += 0.05 * (ratio - self.watts_per_amp)
+
+
+def _describe(err: Exception) -> str:
+    """An error as text; some exceptions carry no message."""
+    return str(err) or type(err).__name__
 
 
 def _as_float(state) -> float | None:

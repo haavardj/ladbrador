@@ -6,7 +6,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.start import async_at_started
 
-from .const import PLATFORMS
+from .const import DOMAIN, PLATFORMS
 from .controller import LadbradorController
 
 type LadbradorConfigEntry = ConfigEntry[LadbradorController]
@@ -34,4 +34,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: LadbradorConfigEntry) -
 
 
 async def _async_reload(hass: HomeAssistant, entry: LadbradorConfigEntry) -> None:
+    """Settings changed. Reload without letting go of the charger: the
+    new controller takes over at the current limit, in the same mode."""
+    controller = entry.runtime_data
+    controller.reloading = True
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = controller.mode
     await hass.config_entries.async_reload(entry.entry_id)

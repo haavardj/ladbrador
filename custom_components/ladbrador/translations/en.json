@@ -32,7 +32,7 @@
       },
       "car": {
         "title": "Car",
-        "description": "Without a battery sensor, Ladbrador plans for the fallback energy and stops when the car stops.",
+        "description": "Without a battery sensor, Ladbrador charges the fallback energy at each plug-in, or less if the car stops first.",
         "data": {
           "soc_sensor": "Car battery level (%)",
           "battery_kwh": "Usable battery capacity",
@@ -54,7 +54,8 @@
     },
     "error": {
       "min_above_max": "Lowest current is above highest current.",
-      "no_nordpool": "Set up the Nord Pool integration first, or pick another price source."
+      "no_nordpool": "Set up the Nord Pool integration first, or pick another price source.",
+      "fixed_needs_nordpool": "With a fixed price, pick Nord Pool as the spot price source (for strømstøtte), or None."
     },
     "abort": {
       "already_configured": "This charger is already set up."
@@ -105,7 +106,8 @@
     },
     "error": {
       "min_above_max": "Lowest current is above highest current.",
-      "no_nordpool": "Set up the Nord Pool integration first, or pick another price source."
+      "no_nordpool": "Set up the Nord Pool integration first, or pick another price source.",
+      "fixed_needs_nordpool": "With a fixed price, pick Nord Pool as the spot price source (for strømstøtte), or None."
     }
   },
   "selector": {

@@ -32,7 +32,7 @@
       },
       "car": {
         "title": "Bil",
-        "description": "Uten batterisensor planlegger Ladbrador for reserveenergien og stopper når bilen stopper.",
+        "description": "Uten batterisensor lader Ladbrador reserveenergien ved hver tilkobling, eller mindre hvis bilen stopper først.",
         "data": {
           "soc_sensor": "Bilens batterinivå (%)",
           "battery_kwh": "Brukbar batterikapasitet",
@@ -54,7 +54,8 @@
     },
     "error": {
       "min_above_max": "Laveste strøm er høyere enn høyeste strøm.",
-      "no_nordpool": "Sett opp Nord Pool-integrasjonen først, eller velg en annen priskilde."
+      "no_nordpool": "Sett opp Nord Pool-integrasjonen først, eller velg en annen priskilde.",
+      "fixed_needs_nordpool": "Med fastpris må kilden for spotpris være Nord Pool (for strømstøtte), eller Ingen."
     },
     "abort": {
       "already_configured": "Denne laderen er allerede satt opp."
@@ -105,7 +106,8 @@
     },
     "error": {
       "min_above_max": "Laveste strøm er høyere enn høyeste strøm.",
-      "no_nordpool": "Sett opp Nord Pool-integrasjonen først, eller velg en annen priskilde."
+      "no_nordpool": "Sett opp Nord Pool-integrasjonen først, eller velg en annen priskilde.",
+      "fixed_needs_nordpool": "Med fastpris må kilden for spotpris være Nord Pool (for strømstøtte), eller Ingen."
     }
   },
   "selector": {

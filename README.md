@@ -43,7 +43,8 @@ under your limit and moves the charging to the hours that cost least.
     per 15 minutes, but households are billed per hour at the mean of the
     hour's four quarters, so Ladbrador ranks whole hours.
   - *Norgespris*: the same price every hour, so only the grid fee matters.
-  - *Fixed price* with *strømstøtte*: the state pays 90 % of the spot price
+  - *Fixed price* with *strømstøtte* (needs the Nord Pool integration for
+    the spot price): the state pays 90 % of the spot price
     above a threshold (77 øre/kWh excl. VAT in 2026) whatever your contract,
     so an hour with a very high spot price can cost you less than a normal
     one. Ladbrador charges then.
@@ -51,9 +52,17 @@ under your limit and moves the charging to the hours that cost least.
 - **Charger-friendly.** Changes the current at most once a minute when
   lowering and every few minutes when raising, pauses below 6 A, and
   resumes an Easee charger that gets stuck.
-- **Safe fallbacks.** Hands the charger back at full current when you unplug
-  or turn Ladbrador off, charges slowly if the meter stops reporting, and
-  charges at once if no prices are known.
+- **Safe fallbacks.**
+  - Hands the charger back at full current when you unplug or turn
+    Ladbrador off.
+  - If the charger stops reporting (a cloud dropout, a restart), Ladbrador
+    assumes nothing has changed and keeps regulating. It never takes
+    silence for "unplugged".
+  - If the meter stops reporting, it charges at the minimum current at
+    most, and pauses when its running count says the hour is used up.
+  - If the charger refuses a command, it tries again after 30 seconds,
+    then at growing intervals up to 5 minutes.
+  - With no prices at all, it charges at once.
 
 ## Requirements
 
@@ -143,8 +152,14 @@ entities:
 **Planning.** Energy needed = (target − battery level) × battery capacity ÷
 efficiency. Ladbrador fills the cheapest slots first. Each slot can deliver the
 charger's maximum power, less what the hourly limit leaves after the
-house's usual load. Hours without a published price are used only if the
-priced ones are not enough.
+house's usual load.
+
+Tomorrow's spot prices arrive around 13:00. Until then, Ladbrador ranks an
+unpublished hour by the price at the same time the day before, so a car
+plugged in during the morning waits for the night instead of charging in
+today's dearer hours. Hours with no price and no estimate are used last.
+Today's prices are fetched once. Tomorrow's are asked for from 13:05, then
+every 15 minutes until they arrive.
 
 **Counting the hour.** Every reading of the power sensor counts until the
 next one, split at the hour boundary. After a restart Ladbrador recounts the
@@ -156,8 +171,12 @@ the rest of the hour:
 
     allowed W = (limit × margin − kWh used this hour) ÷ time left − house W
 
-and sets the charger to that many amps. Below 6 A it pauses the car. It
-lowers the current at once if waiting would break the limit itself.
+and sets the charger to that many amps, never more than the charger's own
+maximum. Below 6 A it pauses the car. It lowers the current at once if
+waiting would break the limit itself.
+
+Changing the settings reloads Ladbrador without letting go of the charger:
+the current limit and the mode stay as they were.
 
 ## Limitations
 
@@ -175,9 +194,16 @@ lowers the current at once if waiting would break the limit itself.
 
 ## Development
 
-The planner and regulator have no Home Assistant imports and are tested
-with pytest:
+The planner, regulator and meter have no Home Assistant imports and are
+tested with plain pytest:
 
+    python -m pytest tests
+
+The controller and the setup flow are tested inside Home Assistant's test
+harness, with a fake Easee charger. Those tests are skipped unless the
+harness is installed (it runs on Linux and macOS, not Windows):
+
+    pip install -r requirements_test.txt
     python -m pytest tests
 
 ## Licence

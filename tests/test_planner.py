@@ -157,3 +157,44 @@ def test_fixed_price_plan_prefers_the_expensive_spot_hour():
     prices = p.subsidised_fixed_prices(spot, now, now + timedelta(hours=3), 0.60, 0.77, 0.9)
     plan = p.make_plan(now, now + timedelta(hours=3), 6.0, prices, power_kw=6.0)
     assert plan.start == now + timedelta(hours=1) and plan.end == now + timedelta(hours=2)
+
+
+def test_subsidy_with_hourly_spot_prices_covers_every_quarter():
+    start = datetime(2026, 11, 28, 0, 0, tzinfo=TZ)
+    spot = [p.PriceSlot(start, start + timedelta(hours=1), 1.77)]
+    out = p.subsidised_fixed_prices(spot, start, start + timedelta(hours=1), 0.60, 0.77, 0.9)
+    assert [round(s.price, 3) for s in out] == [-0.30] * 4
+
+
+def day_of_prices(midnight: datetime, night: float, day: float) -> list[p.PriceSlot]:
+    """One day: `night` 00-06 and 22-24, `day` 06-22."""
+    return slots(midnight, [night] * 24 + [day] * 64 + [night] * 8)
+
+
+def test_waits_for_the_night_when_tomorrows_prices_are_not_published():
+    # 09:00, departure 07:00 tomorrow. Today is known (day 0.80, night
+    # 0.30); tomorrow is not. Yesterday's pattern says the coming night
+    # is cheap, so the plan waits instead of charging in today's hours.
+    midnight = datetime(2026, 11, 28, 0, 0, tzinfo=TZ)
+    now = midnight.replace(hour=9)
+    dep = midnight + timedelta(days=1, hours=7)
+    plan = p.make_plan(now, dep, 24.0, day_of_prices(midnight, 0.30, 0.80), power_kw=8.0)
+    # 12 slots of 2 kWh: the eight known ones 22-24, four estimated
+    # after midnight. None in the day hours.
+    assert plan.feasible and plan.uses_unknown_prices
+    assert plan.start == midnight.replace(hour=22)
+    assert all(not 6 <= s.start.hour < 22 for s in plan.slots)
+
+
+def test_known_cheap_hour_today_beats_an_estimated_dearer_night():
+    midnight = datetime(2026, 11, 28, 0, 0, tzinfo=TZ)
+    now = midnight.replace(hour=9)
+    dep = midnight + timedelta(days=1, hours=7)
+    prices = day_of_prices(midnight, 0.50, 0.80)
+    # 13:00-14:00 today is cheaper than any night hour
+    prices = [
+        p.PriceSlot(s.start, s.end, 0.10 if s.start.hour == 13 else s.price) for s in prices
+    ]
+    plan = p.make_plan(now, dep, 8.0, prices, power_kw=8.0)
+    assert plan.start == midnight.replace(hour=13) and plan.end == midnight.replace(hour=14)
+    assert not plan.uses_unknown_prices

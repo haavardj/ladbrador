@@ -116,7 +116,7 @@ def price_schema(v: dict, nordpool: list[ConfigEntry]) -> vol.Schema:
             )
         else:
             fields[vol.Required(CONF_NORDPOOL_AREA, default=area)] = sel.TextSelector()
-    if _uses_spot(v) and v.get(CONF_PRICE_SOURCE) == PRICE_TIBBER:
+    if _regime(v) == REGIME_SPOT and v.get(CONF_PRICE_SOURCE) == PRICE_TIBBER:
         fields[_opt(CONF_TIBBER_HOME, v)] = sel.TextSelector()
     for key in (CONF_GRID_FEE_DAY, CONF_GRID_FEE_NIGHT):
         fields[vol.Required(key, default=v.get(key, DEFAULTS[key]))] = _num(0, 10, "any")
@@ -187,11 +187,12 @@ class _Steps:
         schema = meter_schema(self.values)
         errors: dict[str, str] = {}
         if user_input is not None:
-            if (
-                _uses_spot(user_input)
-                and user_input.get(CONF_PRICE_SOURCE) == PRICE_NORDPOOL
-                and not self._nordpool_entries()
-            ):
+            source = user_input.get(CONF_PRICE_SOURCE)
+            if _regime(user_input) == REGIME_FIXED and source == PRICE_TIBBER:
+                # Strømstønad follows the raw spot price. Tibber's price
+                # includes its markup and taxes.
+                errors["base"] = "fixed_needs_nordpool"
+            elif _uses_spot(user_input) and source == PRICE_NORDPOOL and not self._nordpool_entries():
                 errors["base"] = "no_nordpool"
             else:
                 self._update(schema, user_input)

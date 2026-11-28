@@ -5,7 +5,7 @@ from __future__ import annotations
 from homeassistant.components.select import SelectEntity
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import MODE_NOW, MODE_PAUSE, MODE_SMART, MODES
+from .const import DOMAIN, MODE_NOW, MODE_PAUSE, MODE_SMART, MODES
 from .entity import LadbradorEntity
 
 
@@ -19,6 +19,11 @@ class ModeSelect(LadbradorEntity, SelectEntity, RestoreEntity):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
+        # After a reload (settings changed) the mode carries over as it was.
+        kept = self.hass.data.get(DOMAIN, {}).pop(self.controller.entry.entry_id, None)
+        if kept in MODES:
+            self.controller.mode = kept
+            return
         last = await self.async_get_last_state()
         if last and last.state in MODES:
             # One-shot modes do not survive a restart.

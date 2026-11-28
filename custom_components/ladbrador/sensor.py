@@ -87,9 +87,7 @@ class LadbradorSensor(LadbradorEntity, SensorEntity):
         super().__init__(controller, desc.key)
         self.entity_description = desc
         if desc.key == "planned_cost":
-            self._attr_native_unit_of_measurement = (
-                f"{controller.hass.config.currency}"
-            )
+            self._attr_native_unit_of_measurement = controller.currency
 
     @property
     def native_value(self) -> Any:

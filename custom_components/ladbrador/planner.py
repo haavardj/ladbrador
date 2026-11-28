@@ -5,10 +5,13 @@ Pure Python: no Home Assistant imports, so it can be unit tested alone.
 
 from __future__ import annotations
 
+import bisect
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 SLOT = timedelta(minutes=15)
+DAY_S = 86400
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,21 @@ class Plan:
             if s.end > now:
                 return max(s.start, now)
         return None
+
+
+class PriceIndex:
+    """Look up the known price at a point in time."""
+
+    def __init__(self, prices: list[PriceSlot]) -> None:
+        self._slots = sorted((p for p in prices if p.price is not None), key=lambda p: p.start)
+        self._starts = [p.start.timestamp() for p in self._slots]
+
+    def at(self, ts: float) -> float | None:
+        i = bisect.bisect_right(self._starts, ts) - 1
+        if i < 0:
+            return None
+        slot = self._slots[i]
+        return slot.price if ts < slot.end.timestamp() else None
 
 
 def average_per_period(prices: list[PriceSlot], minutes: int) -> list[PriceSlot]:
@@ -116,10 +134,10 @@ def subsidised_fixed_prices(
     means (see average_per_period). Slots without a known spot price get
     no subsidy: the fixed price is the most they can cost.
     """
-    by_start = {s.start: s.price for s in spot if s.price is not None}
+    index = PriceIndex(spot)
     out = []
     for s in flat_prices(start, end, fixed):
-        sp = by_start.get(s.start)
+        sp = index.at(s.start.timestamp())
         back = rate * max(0.0, sp - threshold) if sp is not None else 0.0
         out.append(PriceSlot(s.start, s.end, fixed - back))
     return out
@@ -174,9 +192,12 @@ def make_plan(
 ) -> Plan:
     """Choose slots between now and departure.
 
-    Known prices are used cheapest first (earlier wins a tie). Slots
-    without a published price are used only if the known ones are not
-    enough, earliest first. The plan is redone when prices arrive.
+    Slots are used cheapest first (earlier wins a tie). A slot without a
+    published price is ranked by the price at the same time the day
+    before, if `prices` holds it: tomorrow's prices arrive around 13:00,
+    and the coming night is usually cheaper than the hours known today.
+    Slots with no price and no estimate are used last, earliest first.
+    The plan is redone when prices arrive.
     """
     plan = Plan(energy_needed_kwh=max(0.0, energy_needed_kwh))
     if plan.energy_needed_kwh <= 0 or power_kw <= 0 or departure <= now:
@@ -190,14 +211,17 @@ def make_plan(
         end = min(s.end, departure)
         return max(0.0, (end - start).total_seconds() / 3600)
 
-    known = sorted(
-        (s for s in slots if s.price is not None), key=lambda s: (s.price, s.start)
-    )
-    unknown = [s for s in slots if s.price is None]
+    index = PriceIndex(prices)
+
+    def rank(s: PriceSlot) -> tuple[float, datetime]:
+        price = s.price
+        if price is None:
+            price = index.at(s.start.timestamp() - DAY_S)
+        return (math.inf if price is None else price, s.start)
 
     chosen: list[PlannedSlot] = []
     remaining = plan.energy_needed_kwh
-    for s in known + unknown:
+    for s in sorted(slots, key=rank):
         if remaining <= 1e-9:
             break
         cap = power_kw * usable_hours(s)

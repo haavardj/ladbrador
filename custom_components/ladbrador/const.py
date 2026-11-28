@@ -106,7 +106,14 @@ DEFAULT_PERIOD_LIMIT_KWH = 10.0
 # Control loop timing (seconds)
 CONTROL_INTERVAL = 10
 METER_STALE_AFTER = 180
-PRICE_REFRESH_MINUTES = 15
+# Tomorrow's spot prices are published around 13:00. Ask a few minutes
+# later: the price service is often overloaded on the hour.
+TOMORROW_PRICES_FROM = (13, 5)
+# After a failed charger command, wait this long before the next try,
+# doubling up to the maximum. Lowering the current is retried at the
+# shortest wait.
+COMMAND_RETRY_MIN = 30
+COMMAND_RETRY_MAX = 300
 RESUME_AFTER = 90
 RESUME_MIN_INTERVAL = 600
 # Seconds between attempts to set Easee's smart charging switch
