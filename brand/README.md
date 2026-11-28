@@ -18,10 +18,12 @@ power.
 | `build_badge.py` | Rebuilds `badge.svg` from `mascot.svg`, then runs `render.py`. Run it after editing the mascot. |
 | `preview.png` | Logo, badge and icon on light and dark backgrounds. |
 
-The icon and logo PNGs follow the Home Assistant brands repository
-(`custom_integrations/ladbrador/` there): `icon.png`, `icon@2x.png`,
-`logo.png`, `logo@2x.png`, `dark_logo.png`, `dark_logo@2x.png`. The icon
-works on dark backgrounds as it is, so it has no `dark_` variant.
+The integration ships the icon and logos itself, in
+`custom_components/ladbrador/brand/`: `icon.png`, `icon@2x.png`,
+`logo.png`, `logo@2x.png`, `dark_logo.png` and `dark_logo@2x.png`. Home
+Assistant 2026.3 and newer shows them without a pull request to the
+brands repository. `render.py` copies them there. The icon works on dark
+backgrounds as it is, so it has no `dark_` variant.
 
 ## Colours
 

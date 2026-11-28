@@ -1,9 +1,12 @@
-"""Render the brand SVGs to the PNG sizes the Home Assistant brands repo uses.
+"""Render the brand SVGs to the PNG sizes Home Assistant uses, and copy
+the icon and logos into the integration's own brand/ folder, where Home
+Assistant 2026.3 and newer picks them up.
 
 Needs Google Chrome and Pillow. Run from this folder:  python render.py
 Icon: square, 256 and 512 px. Logos: trimmed, 128 and 256 px high.
 Badge (README image): 256 and 512 px. Transparent background throughout.
 """
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -12,6 +15,7 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "png"
+INTEGRATION_BRAND = HERE.parent / "custom_components" / "ladbrador" / "brand"
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 SCALE = 4
 
@@ -53,3 +57,11 @@ for stem in ("logo", "dark_logo"):
     img = img.crop(img.getbbox())  # trim transparent margins
     save_height(img, 128, f"{stem}.png")
     save_height(img, 256, f"{stem}@2x.png")
+
+# The integration ships the icon and logos itself. The icon works on dark
+# backgrounds as it is, so there is no dark_icon.
+INTEGRATION_BRAND.mkdir(exist_ok=True)
+for stem in ("icon", "logo", "dark_logo"):
+    for name in (f"{stem}.png", f"{stem}@2x.png"):
+        shutil.copyfile(OUT / name, INTEGRATION_BRAND / name)
+print(f"copied icon and logos to {INTEGRATION_BRAND.relative_to(HERE.parent)}")
