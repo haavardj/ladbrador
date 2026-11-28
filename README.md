@@ -150,8 +150,9 @@ entities:
 ### Showing the plan
 
 With [apexcharts-card](https://github.com/RomRider/apexcharts-card), this
-chart shows the price of each hour, with the hours Ladbrador plans to
-charge in amber:
+chart shows the price of each hour as a step, with the hours Ladbrador
+plans to charge in amber. An hour is amber if any planned charging falls
+inside it.
 
 ```yaml
 type: custom:apexcharts-card
@@ -160,32 +161,49 @@ graph_span: 24h
 span: {start: hour, offset: -1h}
 now: {show: true}
 apex_config:
-  chart: {stacked: true}
   dataLabels: {enabled: false}
 series:
   - entity: sensor.elbil_status
     name: Charging
-    type: column
+    type: area
+    curve: stepline
     color: "#FFB627"
+    opacity: 0.9
+    stroke_width: 1
+    extend_to: false
     data_generator: |
       const plan = entity.attributes.plan || [];
-      const on = (t) => plan.some(b => t >= Date.parse(b.start) && t < Date.parse(b.end));
-      return (entity.attributes.prices || []).map(p => {
+      const on = (t) => plan.some(b => Date.parse(b.start) < t + 3600000 && Date.parse(b.end) > t);
+      const out = [];
+      for (const p of entity.attributes.prices || []) {
         const t = Date.parse(p.start);
-        return [t, on(t) ? p.price : null];
-      });
+        const v = on(t) ? p.price : null;
+        out.push([t, v], [t + 3599000, v]);
+      }
+      return out;
   - entity: sensor.elbil_status
     name: Price
-    type: column
+    type: area
+    curve: stepline
     color: "#5C6B80"
+    opacity: 0.55
+    stroke_width: 1
+    extend_to: false
     data_generator: |
       const plan = entity.attributes.plan || [];
-      const on = (t) => plan.some(b => t >= Date.parse(b.start) && t < Date.parse(b.end));
-      return (entity.attributes.prices || []).map(p => {
+      const on = (t) => plan.some(b => Date.parse(b.start) < t + 3600000 && Date.parse(b.end) > t);
+      const out = [];
+      for (const p of entity.attributes.prices || []) {
         const t = Date.parse(p.start);
-        return [t, on(t) ? null : p.price];
-      });
+        const v = on(t) ? null : p.price;
+        out.push([t, v], [t + 3599000, v]);
+      }
+      return out;
 ```
+
+Each price is drawn as a flat step from the start of its hour to the end.
+Columns do not work well here: apexcharts-card draws the two series side by
+side, each half an hour wide.
 
 ## How it works
 
