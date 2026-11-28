@@ -15,6 +15,7 @@ power.
 | `mascot.svg` | The mascot on its own, without the badge. |
 | `png/` | Rendered PNGs: icon and badge 256 and 512 px, logos 128 and 256 px high, transparent and trimmed. |
 | `render.py` | Renders `png/` from the SVGs (needs Chrome and Pillow). |
+| `build_badge.py` | Rebuilds `badge.svg` from `mascot.svg`, then runs `render.py`. Run it after editing the mascot. |
 | `preview.png` | Logo, badge and icon on light and dark backgrounds. |
 
 The icon and logo PNGs follow the Home Assistant brands repository

@@ -5,24 +5,36 @@
   </defs>
   <circle cx="128" cy="128" r="124" fill="#14213D"/>
   <g clip-path="url(#disc)">
-    <g transform="translate(-14 6) scale(0.527)">
+    <g transform="translate(-26 6) scale(0.527)">
   
-  <!-- A golden Labrador in profile, fetching a charging plug. -->
+  <!-- A golden Labrador in profile, carrying a charging plug in its mouth. -->
   <defs>
-    <linearGradient id="fur4" x1="0" y1="0" x2="0.4" y2="1">
+    <linearGradient id="m-fur" x1="0" y1="0" x2="0.4" y2="1">
       <stop offset="0" stop-color="#F6CE7A"/>
       <stop offset="1" stop-color="#E7AE4B"/>
     </linearGradient>
+    <!-- The bite: a wedge cut out of the muzzle, where the plug shows. -->
+    <mask id="m-bite" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="#fff"/>
+      <path d="M376 293 L434 279 L434 306 Z" fill="#000"/>
+    </mask>
   </defs>
   <!-- neck -->
-  <path d="M150 300 C 140 380, 120 450, 110 512 H 330 C 320 450, 310 380, 300 320 Z" fill="url(#fur4)"/>
+  <path d="M150 300 C 140 380, 120 450, 110 512 H 330 C 320 450, 310 380, 300 320 Z" fill="url(#m-fur)"/>
   <!-- collar with bolt tag -->
   <path d="M136 392 C 200 414, 270 414, 318 396 L 322 428 C 270 446, 196 446, 130 424 Z" fill="#1FA88A"/>
   <circle cx="232" cy="452" r="22" fill="#FFB627" stroke="#14213D" stroke-width="5"/>
   <path d="M236 436 L 224 455 H 233 L 228 469 L 242 449 H 233 L 238 436 Z" fill="#14213D"/>
-  <!-- head: skull and muzzle -->
-  <circle cx="222" cy="212" r="112" fill="url(#fur4)"/>
-  <rect x="236" y="196" width="190" height="124" rx="58" fill="url(#fur4)"/>
+  <!-- cable: leaves the back of the plug and hangs out under the chin -->
+  <path d="M378 300 C 356 360, 384 408, 424 424 C 458 438, 470 468, 462 512"
+        stroke="#1FA88A" stroke-width="16" fill="none" stroke-linecap="round"/>
+  <!-- plug: the back half is inside the mouth, behind the muzzle -->
+  <rect x="460" y="272" width="28" height="9" rx="3" fill="#FFB627"/>
+  <rect x="460" y="291" width="28" height="9" rx="3" fill="#FFB627"/>
+  <rect x="362" y="264" width="102" height="44" rx="13" fill="#F4F7FB" stroke="#14213D" stroke-width="6"/>
+  <!-- head: skull, and the muzzle with the bite -->
+  <circle cx="222" cy="212" r="112" fill="url(#m-fur)"/>
+  <rect x="236" y="196" width="190" height="124" rx="58" fill="url(#m-fur)" mask="url(#m-bite)"/>
   <!-- ear -->
   <path d="M150 128 C 104 150, 92 236, 112 300 C 124 336, 166 336, 176 300 C 186 260, 190 196, 214 140 Z"
         fill="#C98A2E"/>
@@ -33,18 +45,8 @@
   <!-- nose -->
   <ellipse cx="418" cy="226" rx="26" ry="21" fill="#14213D"/>
   <ellipse cx="410" cy="219" rx="7" ry="4" fill="#5C6B80"/>
-  <!-- cable from the plug, hanging out of the mouth -->
-  <path d="M352 318 C 330 370, 360 410, 410 420 C 452 428, 470 462, 462 512"
-        stroke="#1FA88A" stroke-width="16" fill="none" stroke-linecap="round"/>
-  <!-- plug held in the mouth -->
-  <rect x="330" y="282" width="92" height="50" rx="14" fill="#F4F7FB" stroke="#14213D" stroke-width="6"/>
-  <rect x="420" y="292" width="26" height="9" rx="3" fill="#14213D"/>
-  <rect x="420" y="313" width="26" height="9" rx="3" fill="#14213D"/>
-  <!-- two holes, like a socket -->
-  <circle cx="361" cy="307" r="7" fill="#14213D"/>
-  <circle cx="391" cy="307" r="7" fill="#14213D"/>
-  <!-- mouth corner: stops at the back of the plug -->
-  <path d="M296 286 C 308 296, 316 298, 322 295" stroke="#14213D" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <!-- mouth corner, running into the bite -->
+  <path d="M298 284 C 318 297, 348 298, 376 293" stroke="#14213D" stroke-width="7" fill="none" stroke-linecap="round"/>
 </g>
   </g>
   <circle cx="128" cy="128" r="121" fill="none" stroke="#FFB627" stroke-width="6"/>
