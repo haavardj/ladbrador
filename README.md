@@ -189,6 +189,3 @@ Ladbrador is free software under the
 change and share it, also commercially, as long as anyone who receives a
 changed version, or uses one over a network, can get its source code under
 the same licence.
-
-If you want to use Ladbrador in a product or service without these terms,
-contact the author about a commercial licence.
