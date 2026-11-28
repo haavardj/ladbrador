@@ -1,0 +1,174 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ladbrador",
+        "description": "Pick the Easee charger Ladbrador will control. First turn off smart charging in your electricity supplier's app (for example Tibber), or the two will fight over the charger.",
+        "data": {
+          "name": "Name",
+          "charger_device": "Easee charger"
+        }
+      },
+      "meter": {
+        "title": "Meter and prices",
+        "data": {
+          "grid_power_sensor": "Grid power, whole house including the car (W)",
+          "price_regime": "Electricity contract",
+          "price_source": "Spot price source (not used with Norgespris)"
+        }
+      },
+      "prices": {
+        "title": "Prices",
+        "description": "Grid energy fees are added to the price when ranking slots. Day is 06–22, night 22–06, every day of the week. Leave at 0 if your grid fee is the same all day.",
+        "data": {
+          "nordpool_entry": "Nord Pool integration",
+          "nordpool_area": "Nord Pool area",
+          "tibber_home": "Tibber home name (empty = first home)",
+          "fixed_price": "Energy price (per kWh excl. VAT, Norgespris or fixed price)",
+          "subsidy_threshold": "Strømstøtte threshold (per kWh excl. VAT; 0.77 in 2026)",
+          "grid_fee_day": "Grid energy fee, day (per kWh)",
+          "grid_fee_night": "Grid energy fee, night (per kWh)"
+        }
+      },
+      "car": {
+        "title": "Car",
+        "description": "Without a battery sensor, Ladbrador plans for the fallback energy and stops when the car stops.",
+        "data": {
+          "soc_sensor": "Car battery level (%)",
+          "battery_kwh": "Usable battery capacity",
+          "efficiency": "Charging efficiency (battery kWh per grid kWh)",
+          "fallback_kwh": "Energy to plan for when the battery level is unknown"
+        }
+      },
+      "electrical": {
+        "title": "Electrical",
+        "data": {
+          "phases": "Phases used for charging",
+          "volts": "Voltage per phase",
+          "min_amps": "Lowest current the car accepts",
+          "max_amps": "Highest charger current",
+          "period_minutes": "Grid tariff metering period (minutes)",
+          "margin": "Aim at this share of the energy limit"
+        }
+      }
+    },
+    "error": {
+      "min_above_max": "Lowest current is above highest current.",
+      "no_nordpool": "Set up the Nord Pool integration first, or pick another price source."
+    },
+    "abort": {
+      "already_configured": "This charger is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "meter": {
+        "title": "Meter and prices",
+        "data": {
+          "grid_power_sensor": "Grid power, whole house including the car (W)",
+          "price_regime": "Electricity contract",
+          "price_source": "Spot price source (not used with Norgespris)"
+        }
+      },
+      "prices": {
+        "title": "Prices",
+        "data": {
+          "nordpool_entry": "Nord Pool integration",
+          "nordpool_area": "Nord Pool area",
+          "tibber_home": "Tibber home name (empty = first home)",
+          "fixed_price": "Energy price (per kWh excl. VAT, Norgespris or fixed price)",
+          "subsidy_threshold": "Strømstøtte threshold (per kWh excl. VAT; 0.77 in 2026)",
+          "grid_fee_day": "Grid energy fee, day (per kWh)",
+          "grid_fee_night": "Grid energy fee, night (per kWh)"
+        }
+      },
+      "car": {
+        "title": "Car",
+        "data": {
+          "soc_sensor": "Car battery level (%)",
+          "battery_kwh": "Usable battery capacity",
+          "efficiency": "Charging efficiency",
+          "fallback_kwh": "Energy to plan for when the battery level is unknown"
+        }
+      },
+      "electrical": {
+        "title": "Electrical",
+        "data": {
+          "phases": "Phases used for charging",
+          "volts": "Voltage per phase",
+          "min_amps": "Lowest current the car accepts",
+          "max_amps": "Highest charger current",
+          "period_minutes": "Grid tariff metering period (minutes)",
+          "margin": "Aim at this share of the energy limit"
+        }
+      }
+    },
+    "error": {
+      "min_above_max": "Lowest current is above highest current.",
+      "no_nordpool": "Set up the Nord Pool integration first, or pick another price source."
+    }
+  },
+  "selector": {
+    "price_regime": {
+      "options": {
+        "spot": "Spot price",
+        "norgespris": "Norgespris",
+        "fixed": "Fixed price"
+      }
+    },
+    "price_source": {
+      "options": {
+        "tibber": "Tibber (price you pay)",
+        "nordpool": "Nord Pool (spot price)",
+        "none": "None (charge at once, only respect the energy limit)"
+      }
+    }
+  },
+  "entity": {
+    "select": {
+      "mode": {
+        "name": "Mode",
+        "state": {
+          "smart": "Smart",
+          "now": "Charge now",
+          "pause": "Pause",
+          "off": "Off (not controlled)"
+        }
+      }
+    },
+    "time": {
+      "departure": { "name": "Departure" }
+    },
+    "number": {
+      "target_soc": { "name": "Target battery level" },
+      "period_limit": { "name": "Energy limit per hour" }
+    },
+    "binary_sensor": {
+      "planned_now": { "name": "Charging planned now" }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "disconnected": "Not plugged in",
+          "waiting": "Waiting for cheap power",
+          "charging": "Charging",
+          "limited": "Charging, limited by energy limit",
+          "peak_pause": "Paused, energy limit reached",
+          "done": "Done",
+          "paused": "Paused",
+          "not_controlled": "Not controlled",
+          "no_prices": "No prices, charging now",
+          "stale_meter": "Meter not updating, charging slowly",
+          "error": "Error"
+        }
+      },
+      "energy_needed": { "name": "Energy needed" },
+      "next_start": { "name": "Next charging start" },
+      "planned_end": { "name": "Planned end" },
+      "planned_cost": { "name": "Planned cost" },
+      "charger_limit": { "name": "Charger current limit" },
+      "period_energy": { "name": "Energy used this hour" }
+    }
+  }
+}

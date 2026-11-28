@@ -1,0 +1,174 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ladbrador",
+        "description": "Velg Easee-laderen Ladbrador skal styre. Slå først av smartlading i appen til strømleverandøren (for eksempel Tibber), ellers krangler de to om laderen.",
+        "data": {
+          "name": "Navn",
+          "charger_device": "Easee-lader"
+        }
+      },
+      "meter": {
+        "title": "Måler og priser",
+        "data": {
+          "grid_power_sensor": "Effekt fra nettet, hele huset med bilen (W)",
+          "price_regime": "Strømavtale",
+          "price_source": "Kilde for spotpris (brukes ikke med Norgespris)"
+        }
+      },
+      "prices": {
+        "title": "Priser",
+        "description": "Energileddet i nettleien legges til prisen når Ladbrador rangerer tidsrom. Dag er 06–22, natt 22–06, alle dager i uka. La stå 0 hvis energileddet er likt hele døgnet.",
+        "data": {
+          "nordpool_entry": "Nord Pool-integrasjon",
+          "nordpool_area": "Nord Pool-område",
+          "tibber_home": "Tibber-hjem (tomt = første hjem)",
+          "fixed_price": "Energipris (per kWh uten mva., Norgespris eller fastpris)",
+          "subsidy_threshold": "Terskel for strømstøtte (per kWh uten mva.; 0,77 i 2026)",
+          "grid_fee_day": "Energiledd nettleie, dag (per kWh)",
+          "grid_fee_night": "Energiledd nettleie, natt (per kWh)"
+        }
+      },
+      "car": {
+        "title": "Bil",
+        "description": "Uten batterisensor planlegger Ladbrador for reserveenergien og stopper når bilen stopper.",
+        "data": {
+          "soc_sensor": "Bilens batterinivå (%)",
+          "battery_kwh": "Brukbar batterikapasitet",
+          "efficiency": "Ladevirkningsgrad (kWh i batteriet per kWh fra nettet)",
+          "fallback_kwh": "Energi å planlegge for når batterinivået er ukjent"
+        }
+      },
+      "electrical": {
+        "title": "Elektrisk",
+        "data": {
+          "phases": "Faser bilen lader på",
+          "volts": "Spenning per fase",
+          "min_amps": "Laveste strøm bilen godtar",
+          "max_amps": "Høyeste laderstrøm",
+          "period_minutes": "Måleperiode for effektleddet (minutter)",
+          "margin": "Sikt mot denne andelen av energigrensen"
+        }
+      }
+    },
+    "error": {
+      "min_above_max": "Laveste strøm er høyere enn høyeste strøm.",
+      "no_nordpool": "Sett opp Nord Pool-integrasjonen først, eller velg en annen priskilde."
+    },
+    "abort": {
+      "already_configured": "Denne laderen er allerede satt opp."
+    }
+  },
+  "options": {
+    "step": {
+      "meter": {
+        "title": "Måler og priser",
+        "data": {
+          "grid_power_sensor": "Effekt fra nettet, hele huset med bilen (W)",
+          "price_regime": "Strømavtale",
+          "price_source": "Kilde for spotpris (brukes ikke med Norgespris)"
+        }
+      },
+      "prices": {
+        "title": "Priser",
+        "data": {
+          "nordpool_entry": "Nord Pool-integrasjon",
+          "nordpool_area": "Nord Pool-område",
+          "tibber_home": "Tibber-hjem (tomt = første hjem)",
+          "fixed_price": "Energipris (per kWh uten mva., Norgespris eller fastpris)",
+          "subsidy_threshold": "Terskel for strømstøtte (per kWh uten mva.; 0,77 i 2026)",
+          "grid_fee_day": "Energiledd nettleie, dag (per kWh)",
+          "grid_fee_night": "Energiledd nettleie, natt (per kWh)"
+        }
+      },
+      "car": {
+        "title": "Bil",
+        "data": {
+          "soc_sensor": "Bilens batterinivå (%)",
+          "battery_kwh": "Brukbar batterikapasitet",
+          "efficiency": "Ladevirkningsgrad",
+          "fallback_kwh": "Energi å planlegge for når batterinivået er ukjent"
+        }
+      },
+      "electrical": {
+        "title": "Elektrisk",
+        "data": {
+          "phases": "Faser bilen lader på",
+          "volts": "Spenning per fase",
+          "min_amps": "Laveste strøm bilen godtar",
+          "max_amps": "Høyeste laderstrøm",
+          "period_minutes": "Måleperiode for effektleddet (minutter)",
+          "margin": "Sikt mot denne andelen av energigrensen"
+        }
+      }
+    },
+    "error": {
+      "min_above_max": "Laveste strøm er høyere enn høyeste strøm.",
+      "no_nordpool": "Sett opp Nord Pool-integrasjonen først, eller velg en annen priskilde."
+    }
+  },
+  "selector": {
+    "price_regime": {
+      "options": {
+        "spot": "Spotpris",
+        "norgespris": "Norgespris",
+        "fixed": "Fastpris"
+      }
+    },
+    "price_source": {
+      "options": {
+        "tibber": "Tibber (prisen du betaler)",
+        "nordpool": "Nord Pool (spotpris)",
+        "none": "Ingen (lad med en gang, bare hold energigrensen)"
+      }
+    }
+  },
+  "entity": {
+    "select": {
+      "mode": {
+        "name": "Modus",
+        "state": {
+          "smart": "Smart",
+          "now": "Lad nå",
+          "pause": "Pause",
+          "off": "Av (ikke styrt)"
+        }
+      }
+    },
+    "time": {
+      "departure": { "name": "Avreise" }
+    },
+    "number": {
+      "target_soc": { "name": "Ønsket batterinivå" },
+      "period_limit": { "name": "Energigrense per time" }
+    },
+    "binary_sensor": {
+      "planned_now": { "name": "Lading planlagt nå" }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "disconnected": "Ikke tilkoblet",
+          "waiting": "Venter på billig strøm",
+          "charging": "Lader",
+          "limited": "Lader, begrenset av energigrensen",
+          "peak_pause": "Pause, energigrensen nådd",
+          "done": "Ferdig",
+          "paused": "Satt på pause",
+          "not_controlled": "Ikke styrt",
+          "no_prices": "Mangler priser, lader nå",
+          "stale_meter": "Måleren oppdateres ikke, lader sakte",
+          "error": "Feil"
+        }
+      },
+      "energy_needed": { "name": "Energibehov" },
+      "next_start": { "name": "Neste ladestart" },
+      "planned_end": { "name": "Planlagt ferdig" },
+      "planned_cost": { "name": "Planlagt kostnad" },
+      "charger_limit": { "name": "Strømgrense lader" },
+      "period_energy": { "name": "Forbruk denne timen" }
+    }
+  }
+}

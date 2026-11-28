@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.claude/
+.idea/
+
+# Personal data and scripts that point at the author's own Home Assistant
+data/
+tools/

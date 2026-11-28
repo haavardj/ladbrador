@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 256" width="1000" height="256">
+  <title>Ladbrador</title>
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#F6C766"/>
+      <stop offset="1" stop-color="#E39B2D"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#gold)">
+    <ellipse cx="58" cy="112" rx="22" ry="29" transform="rotate(-28 58 112)"/>
+    <ellipse cx="100" cy="66" rx="23" ry="31" transform="rotate(-9 100 66)"/>
+    <ellipse cx="156" cy="66" rx="23" ry="31" transform="rotate(9 156 66)"/>
+    <ellipse cx="198" cy="112" rx="22" ry="29" transform="rotate(28 198 112)"/>
+    <path d="M128 116 C 172 116 210 152 210 190 C 210 220 182 232 160 222 C 146 216 138 213 128 213
+             C 118 213 110 216 96 222 C 74 232 46 220 46 190 C 46 152 84 116 128 116 Z"/>
+  </g>
+  <path d="M140 128 L104 180 H128 L116 214 L158 160 H134 L150 128 Z" fill="#14213D"/>
+  <text x="262" y="182" fill="#14213D"
+        font-family="Bahnschrift, 'DIN Alternate', 'Barlow Semi Condensed', 'Segoe UI', sans-serif"
+        font-weight="600" font-size="152" letter-spacing="-2">Ladbrador</text>
+</svg>

@@ -1,0 +1,634 @@
+"""The charging controller: plans by price, regulates by power."""
+
+from __future__ import annotations
+
+import logging
+import time as monotonic_time
+from collections.abc import Callable
+from datetime import datetime, time, timedelta
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfPower
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_change,
+    async_track_time_interval,
+)
+from homeassistant.util import dt as dt_util
+
+from .charger import EaseeCharger
+from .const import (
+    CONF_BATTERY_KWH,
+    CONF_CHARGER_DEVICE,
+    CONF_EFFICIENCY,
+    CONF_FALLBACK_KWH,
+    CONF_GRID_FEE_DAY,
+    CONF_GRID_FEE_NIGHT,
+    CONF_GRID_POWER,
+    CONF_MARGIN,
+    CONF_MAX_AMPS,
+    CONF_MIN_AMPS,
+    CONF_NORDPOOL_AREA,
+    CONF_NORDPOOL_ENTRY,
+    CONF_PERIOD_MINUTES,
+    CONF_PHASES,
+    CONF_FIXED_PRICE,
+    CONF_PRICE_REGIME,
+    CONF_PRICE_SOURCE,
+    CONF_SUBSIDY_THRESHOLD,
+    REGIME_FIXED,
+    REGIME_SPOT,
+    SUBSIDY_RATE,
+    CONF_SOC_SENSOR,
+    CONF_TIBBER_HOME,
+    CONF_VOLTS,
+    CONTROL_INTERVAL,
+    DEFAULT_DEPARTURE,
+    DEFAULT_PERIOD_LIMIT_KWH,
+    DEFAULT_TARGET_SOC,
+    DEFAULTS,
+    METER_STALE_AFTER,
+    MODE_NOW,
+    MODE_OFF,
+    MODE_PAUSE,
+    MODE_SMART,
+    PRICE_NONE,
+    PRICE_REFRESH_MINUTES,
+    RESUME_AFTER,
+    RESUME_MIN_INTERVAL,
+    SMART_SWITCH_RETRY,
+    RESYNC_AFTER,
+    ST_CHARGING,
+    ST_DISCONNECTED,
+    ST_DONE,
+    ST_ERROR,
+    ST_LIMITED,
+    ST_NO_PRICES,
+    ST_NOT_CONTROLLED,
+    ST_PAUSED,
+    ST_PEAK_PAUSE,
+    ST_STALE_METER,
+    ST_WAITING,
+)
+from .meter import PeriodMeter
+from .planner import (
+    Plan,
+    PriceSlot,
+    average_per_period,
+    flat_prices,
+    make_plan,
+    next_departure,
+    subsidised_fixed_prices,
+)
+from .prices import async_fetch_prices
+from .regulator import RegulatorConfig, allowed_charger_watts, desired_amps, next_setpoint
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class LadbradorController:
+    """One controller per config entry (one charger)."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        # The options flow stores a full copy of the settings, so options
+        # replace data (a field cleared in options must stay cleared).
+        cfg = {**DEFAULTS, **(entry.options or entry.data)}
+        cfg[CONF_CHARGER_DEVICE] = entry.data[CONF_CHARGER_DEVICE]
+        self.cfg = cfg
+        self.charger = EaseeCharger(hass, cfg[CONF_CHARGER_DEVICE])
+        self.reg = RegulatorConfig(
+            min_amps=int(cfg[CONF_MIN_AMPS]),
+            max_amps=int(cfg[CONF_MAX_AMPS]),
+            margin=float(cfg[CONF_MARGIN]),
+        )
+        self.period = timedelta(minutes=int(cfg[CONF_PERIOD_MINUTES]))
+
+        # User settings (set by entities, restored on start)
+        self.mode: str = MODE_SMART
+        self.departure: time = time.fromisoformat(DEFAULT_DEPARTURE)
+        self.target_soc: float = DEFAULT_TARGET_SOC
+        self.period_limit_kwh: float = DEFAULT_PERIOD_LIMIT_KWH
+
+        # Runtime state
+        self.prices: list[PriceSlot] = []
+        self.prices_fetched: datetime | None = None
+        self.plan: Plan = Plan()
+        self.status: str = ST_DISCONNECTED
+        self.setpoint: int | None = None
+        self.desired: int = 0
+        self.period_used_kwh: float = 0.0
+        self.house_w: float = 0.0
+        self.house_avg_w: float | None = None
+        self.watts_per_amp: float = float(cfg[CONF_VOLTS]) * int(cfg[CONF_PHASES])
+        self.energy_needed_kwh: float = 0.0
+        self.last_error: str | None = None
+
+        self._last_change = 0.0
+        self._last_command = 0.0
+        self._last_resume = 0.0
+        self._last_smart_switch = -SMART_SWITCH_RETRY
+        self._stuck_since: float | None = None
+        self._connected = False
+        self.meter = PeriodMeter(self.period)
+        self._last_meter_update: datetime | None = None
+        self._soc_value: float | None = None
+        self._kwh_since_soc = 0.0
+        self._listeners: list[Callable[[], None]] = []
+        self._unsubs: list[CALLBACK_TYPE] = []
+        self._busy = False
+        self._last_snapshot: tuple | None = None
+        self._last_event_control = 0.0
+        # True so that a charger left at a low limit is restored at start
+        self._controlling = True
+
+    # ------------------------------------------------------------ lifecycle
+
+    async def async_start(self) -> None:
+        missing = self.charger.resolve()
+        if missing:
+            _LOGGER.error("Easee entities not found: %s", ", ".join(missing))
+        await self._async_seed_meter()
+        watch = [self.cfg[CONF_GRID_POWER], *self.charger.watched_entities]
+        if self.cfg.get(CONF_SOC_SENSOR):
+            watch.append(self.cfg[CONF_SOC_SENSOR])
+        self._unsubs += [
+            async_track_state_change_event(self.hass, watch, self._on_state),
+            async_track_time_interval(
+                self.hass, self._on_tick, timedelta(seconds=CONTROL_INTERVAL)
+            ),
+            async_track_time_change(self.hass, self._on_slot, minute=[0, 15, 30, 45], second=5),
+        ]
+        await self.async_refresh_prices()
+
+    async def async_stop(self) -> None:
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+        await self._release()
+        await self._sync_smart_switch(False, force=True)
+
+    @callback
+    def async_add_listener(self, update: Callable[[], None]) -> Callable[[], None]:
+        self._listeners.append(update)
+        return lambda: self._listeners.remove(update)
+
+    def _snapshot(self) -> tuple:
+        return (
+            self.mode,
+            self.departure,
+            self.target_soc,
+            self.period_limit_kwh,
+            self.status,
+            self.setpoint,
+            self.desired,
+            round(self.period_used_kwh, 1),
+            round(self.energy_needed_kwh, 1),
+            tuple((s.start, round(s.kwh, 2)) for s in self.plan.slots),
+            self.last_error,
+        )
+
+    def _notify(self, always: bool = False) -> None:
+        snap = self._snapshot()
+        if not always and snap == self._last_snapshot:
+            return
+        self._last_snapshot = snap
+        for update in list(self._listeners):
+            update()
+
+    # ------------------------------------------------------------ settings
+
+    async def async_set_mode(self, mode: str) -> None:
+        self.mode = mode
+        self._last_change = 0.0  # act on a user's choice at once
+        if mode == MODE_OFF:
+            await self._release()
+        await self._control(force=True)
+
+    async def async_set_departure(self, value: time) -> None:
+        self.departure = value
+        self.replan()
+        await self._control(force=True)
+
+    async def async_set_target_soc(self, value: float) -> None:
+        self.target_soc = value
+        self.replan()
+        await self._control(force=True)
+
+    async def async_set_period_limit(self, value: float) -> None:
+        self.period_limit_kwh = value
+        self.replan()
+        await self._control(force=True)
+
+    # ------------------------------------------------------------ events
+
+    @callback
+    def _on_state(self, event: Event) -> None:
+        if event.data["entity_id"] == self.cfg[CONF_GRID_POWER]:
+            # Count every meter reading, at the time it was taken.
+            new_state = event.data.get("new_state")
+            if new_state is not None:
+                self.meter.add(new_state.last_changed, self._grid_watts(new_state))
+        if event.data["entity_id"] == self.cfg.get(CONF_SOC_SENSOR):
+            new = _as_float(event.data.get("new_state"))
+            if new is not None and new != self._soc_value:
+                self._soc_value = new
+                self._kwh_since_soc = 0.0
+                self.replan()
+            self.hass.async_create_task(self._control(force=True))
+            return
+        # The meter updates every few seconds; react at most every 5 s.
+        mono = monotonic_time.monotonic()
+        if mono - self._last_event_control < 5:
+            return
+        self._last_event_control = mono
+        self.hass.async_create_task(self._control())
+
+    async def _on_tick(self, _now: datetime) -> None:
+        await self._control()
+
+    async def _on_slot(self, now: datetime) -> None:
+        if (
+            self.prices_fetched is None
+            or now - self.prices_fetched >= timedelta(minutes=PRICE_REFRESH_MINUTES)
+            or not self._has_tomorrow(now)
+        ):
+            await self.async_refresh_prices()
+        else:
+            self.replan()
+            await self._control(force=True)
+
+    def _has_tomorrow(self, now: datetime) -> bool:
+        tomorrow = dt_util.start_of_local_day(now) + timedelta(days=1)
+        return any(p.start >= tomorrow for p in self.prices)
+
+    async def async_refresh_prices(self) -> None:
+        source = self.cfg[CONF_PRICE_SOURCE]
+        regime = self.cfg.get(CONF_PRICE_REGIME, REGIME_SPOT)
+        if regime != REGIME_SPOT:
+            # Norgespris or fixed price: the same energy price every hour.
+            # With a fixed price, strømstønad makes hours with a high spot
+            # price cheaper. Norgespris covers, and strømstønad is paid
+            # for, 5,000 kWh a month; few households get near it.
+            start = dt_util.start_of_local_day()
+            end = start + timedelta(days=2)
+            fixed = float(self.cfg[CONF_FIXED_PRICE])
+            prices = flat_prices(start, end, fixed)
+            if regime == REGIME_FIXED and source != PRICE_NONE:
+                try:
+                    spot = await async_fetch_prices(
+                        self.hass,
+                        source,
+                        nordpool_entry=self.cfg.get(CONF_NORDPOOL_ENTRY, ""),
+                        nordpool_area=self.cfg.get(CONF_NORDPOOL_AREA, ""),
+                        tibber_home=self.cfg.get(CONF_TIBBER_HOME, ""),
+                    )
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("Could not fetch spot prices from %s: %s", source, err)
+                    spot = []
+                # Strømstønad is computed from each hour's spot price.
+                spot = average_per_period(spot, 60)
+                threshold = float(self.cfg.get(CONF_SUBSIDY_THRESHOLD, DEFAULTS[CONF_SUBSIDY_THRESHOLD]))
+                prices = subsidised_fixed_prices(spot, start, end, fixed, threshold, SUBSIDY_RATE)
+            self.prices = [self._with_grid_fee(p) for p in prices]
+            self.prices_fetched = dt_util.now()
+        elif source != PRICE_NONE:
+            try:
+                prices = await async_fetch_prices(
+                    self.hass,
+                    source,
+                    nordpool_entry=self.cfg.get(CONF_NORDPOOL_ENTRY, ""),
+                    nordpool_area=self.cfg.get(CONF_NORDPOOL_AREA, ""),
+                    tibber_home=self.cfg.get(CONF_TIBBER_HOME, ""),
+                )
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Could not fetch prices from %s: %s", source, err)
+                prices = []
+            if prices:
+                prices = average_per_period(prices, int(self.cfg[CONF_PERIOD_MINUTES]))
+                self.prices = [self._with_grid_fee(p) for p in prices]
+                self.prices_fetched = dt_util.now()
+        self.replan()
+        await self._control(force=True)
+
+    def _with_grid_fee(self, p: PriceSlot) -> PriceSlot:
+        local = dt_util.as_local(p.start)
+        day = 6 <= local.hour < 22
+        fee = float(self.cfg[CONF_GRID_FEE_DAY] if day else self.cfg[CONF_GRID_FEE_NIGHT])
+        return PriceSlot(p.start, p.end, None if p.price is None else p.price + fee)
+
+    # ------------------------------------------------------------ planning
+
+    def soc(self) -> float | None:
+        ent = self.cfg.get(CONF_SOC_SENSOR)
+        if not ent:
+            return None
+        return _as_float(self.hass.states.get(ent))
+
+    def compute_energy_needed(self) -> float:
+        """kWh from the grid still needed to reach the target."""
+        eff = float(self.cfg[CONF_EFFICIENCY])
+        soc = self.soc()
+        if soc is None:
+            need = float(self.cfg[CONF_FALLBACK_KWH])
+        else:
+            need = max(0.0, self.target_soc - soc) / 100 * float(self.cfg[CONF_BATTERY_KWH]) / eff
+        return max(0.0, need - self._kwh_since_soc)
+
+    def charge_power_kw(self) -> float:
+        """Charging power to plan with: charger max, less what the
+        period limit leaves after the usual house load."""
+        charger_kw = self.reg.max_amps * self.watts_per_amp / 1000
+        limit_kw = self.period_limit_kwh / (self.period.total_seconds() / 3600) * self.reg.margin
+        house_kw = (self.house_avg_w if self.house_avg_w is not None else self.house_w) / 1000
+        min_kw = self.reg.min_amps * self.watts_per_amp / 1000
+        return max(min_kw, min(charger_kw, limit_kw - house_kw))
+
+    @callback
+    def replan(self) -> None:
+        now = dt_util.now()
+        self.energy_needed_kwh = self.compute_energy_needed()
+        if not self.charger.connected:
+            self.plan = Plan()
+        else:
+            dep = next_departure(now, self.departure.hour, self.departure.minute)
+            self.plan = make_plan(
+                now, dep, self.energy_needed_kwh, self.prices, self.charge_power_kw()
+            )
+        self._notify()
+
+    # ------------------------------------------------------------ control
+
+    async def _control(self, force: bool = False) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        try:
+            await self._control_inner(force)
+        except Exception as err:  # noqa: BLE001
+            self.last_error = str(err)
+            self.status = ST_ERROR
+            _LOGGER.warning("Charging control failed: %s", err)
+        finally:
+            self._busy = False
+            self._notify(always=force)
+
+    async def _control_inner(self, force: bool) -> None:
+        now = dt_util.now()
+        mono = monotonic_time.monotonic()
+        self._update_meter(now)
+        self._learn_watts_per_amp()
+
+        connected = self.charger.connected
+        if connected != self._connected:
+            self._connected = connected
+            if connected:
+                self.replan()
+            else:
+                # Session over: one-shot modes go back to smart.
+                if self.mode in (MODE_NOW, MODE_PAUSE):
+                    self.mode = MODE_SMART
+                self.plan = Plan()
+
+        # Blue LEDs while Ladbrador controls the charger, as under Tibber.
+        await self._sync_smart_switch(self.mode != MODE_OFF)
+
+        if self.mode == MODE_OFF:
+            self.status = ST_NOT_CONTROLLED
+            return
+
+        if not connected:
+            self.status = ST_DISCONNECTED
+            # Leave the charger at full current so it charges normally
+            # if Home Assistant is down at the next plug-in.
+            await self._release()
+            return
+
+        self._controlling = True
+        if self.setpoint is None:
+            self.setpoint = self.charger.dynamic_limit or 0
+
+        # Do we want to charge now?
+        soc = self.soc()
+        car_full = self.charger.status == "completed"
+        reached = soc is not None and soc >= self.target_soc and self.mode != MODE_NOW
+        no_prices = not self.prices and self.cfg[CONF_PRICE_SOURCE] != PRICE_NONE
+        if self.mode == MODE_PAUSE:
+            want, base_status = False, ST_PAUSED
+        elif car_full:
+            # The car stopped by itself. Keep current available (under the
+            # energy limit) so it can heat the cabin from the grid before
+            # departure; it draws nothing otherwise.
+            want, base_status = True, ST_DONE
+        elif reached:
+            want, base_status = False, ST_DONE
+        elif self.mode == MODE_NOW:
+            want, base_status = True, ST_CHARGING
+        elif no_prices or self.cfg[CONF_PRICE_SOURCE] == PRICE_NONE:
+            want = True
+            base_status = ST_NO_PRICES if no_prices else ST_CHARGING
+        else:
+            want = self.plan.active(now) or (
+                not self.plan.slots and self.energy_needed_kwh > 0
+            )
+            base_status = ST_CHARGING if want else ST_WAITING
+
+        # How much may we draw?
+        stale = self._meter_stale(now)
+        if not want:
+            target = 0
+        hard_target: int | None = None
+        if not want:
+            target = 0
+        elif stale:
+            target = self.reg.min_amps
+        else:
+            seconds_left = (self._period_end(now) - now).total_seconds()
+            args = (self.period_limit_kwh, self.period_used_kwh, seconds_left, self.house_w)
+            watts = allowed_charger_watts(*args, self.reg.margin)
+            target = desired_amps(watts, self.watts_per_amp, self.reg)
+            # Amps that end the period exactly at the limit: above this,
+            # waiting out the down delay would break the limit.
+            hard_target = desired_amps(allowed_charger_watts(*args, 1.0), self.watts_per_amp, self.reg)
+        self.desired = target
+
+        since = mono - self._last_change
+        if not want:
+            new = 0
+        else:
+            new = next_setpoint(self.setpoint, target, since, self.reg, hard_target)
+
+        # Someone else changed the limit (Easee app)? Re-send ours.
+        actual = self.charger.dynamic_limit
+        resync = (
+            actual is not None
+            and actual != self.setpoint
+            and mono - self._last_command > RESYNC_AFTER
+        )
+        if new != self.setpoint or resync:
+            _LOGGER.debug(
+                "Set %s A (was %s, actual %s): want=%s target=%s mode=%s status=%s "
+                "plan_active=%s slots=%d prices=%d used=%.2f house=%.0f",
+                new, self.setpoint, actual, want, target, self.mode,
+                self.charger.status, self.plan.active(now), len(self.plan.slots),
+                len(self.prices), self.period_used_kwh, self.house_w,
+            )
+            await self.charger.async_set_current(new)
+            if new != self.setpoint:
+                self._last_change = mono
+            self._last_command = mono
+            self.setpoint = new
+
+        await self._maybe_resume(mono)
+
+        charging = want and base_status in (ST_CHARGING, ST_NO_PRICES)
+        if charging and stale:
+            self.status = ST_STALE_METER
+        elif charging and target == 0:
+            self.status = ST_PEAK_PAUSE
+        elif charging and target < self.reg.max_amps and base_status == ST_CHARGING:
+            self.status = ST_LIMITED
+        else:
+            self.status = base_status
+        self.last_error = None
+
+    async def _maybe_resume(self, mono: float) -> None:
+        """Easee sometimes stays in awaiting_start after the limit is
+        raised again; nudge it with resume."""
+        waiting = (
+            self.setpoint
+            and self.setpoint >= self.reg.min_amps
+            and self.charger.status == "awaiting_start"
+        )
+        if not waiting:
+            self._stuck_since = None
+            return
+        if self._stuck_since is None:
+            self._stuck_since = mono
+            return
+        if mono - self._stuck_since < RESUME_AFTER or mono - self._last_resume < RESUME_MIN_INTERVAL:
+            return
+        self._last_resume = mono
+        await self.charger.async_resume()
+        # resume sets the limit to max; put ours back
+        await self.charger.async_set_current(self.setpoint)
+        self._last_command = mono
+
+    async def _sync_smart_switch(self, on: bool, force: bool = False) -> None:
+        """Set Easee's smart charging switch (LED colour only). The
+        switch state comes from the Easee cloud and can lag, so try at
+        most every SMART_SWITCH_RETRY seconds."""
+        state = self.charger.smart_charging
+        if state is None or state == on:
+            return
+        mono = monotonic_time.monotonic()
+        if not force and mono - self._last_smart_switch < SMART_SWITCH_RETRY:
+            return
+        self._last_smart_switch = mono
+        try:
+            await self.charger.async_set_smart_charging(on)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Could not set Easee smart charging switch: %s", err)
+
+    async def _release(self) -> None:
+        """Hand the charger back at full current."""
+        if not self._controlling:
+            return
+        self._controlling = False
+        full = self.charger.max_limit or self.reg.max_amps
+        if self.charger.dynamic_limit != full:
+            try:
+                await self.charger.async_set_current(full)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Could not restore charger limit: %s", err)
+        self.setpoint = None
+
+    # ------------------------------------------------------------ metering
+
+    def _period_end(self, now: datetime) -> datetime:
+        return dt_util.utc_from_timestamp(self.meter.start_ts + self.meter.period_s)
+
+    async def _async_seed_meter(self) -> None:
+        """Count this period from the recorder's history of the grid
+        sensor, so a restart mid-period does not lose energy."""
+        now = dt_util.now()
+        start = dt_util.utc_from_timestamp(
+            now.timestamp() - now.timestamp() % self.meter.period_s
+        )
+        entity = self.cfg[CONF_GRID_POWER]
+        try:
+            from homeassistant.components.recorder import get_instance, history
+
+            states = await get_instance(self.hass).async_add_executor_job(
+                lambda: history.state_changes_during_period(
+                    self.hass, start, None, entity, no_attributes=True,
+                    include_start_time_state=True,
+                )
+            )
+            scale = self._grid_scale()
+            samples = [
+                (st.last_changed, None if (v := _as_float(st)) is None else v * scale)
+                for st in states.get(entity, [])
+            ]
+            self.meter.seed(samples, now)
+        except Exception as err:  # noqa: BLE001 - recorder off or not ready
+            _LOGGER.info("No history for %s (%s); estimating this period", entity, err)
+        self.meter.add(now, self._grid_watts())
+        # Still a gap at the start (no history)? Assume the current load.
+        self.meter.fill_missing_start()
+        _LOGGER.debug(
+            "Meter seeded: %.3f kWh since %s", self.meter.used_kwh(now), start
+        )
+
+    def _grid_scale(self) -> float:
+        st = self.hass.states.get(self.cfg[CONF_GRID_POWER])
+        unit = st.attributes.get("unit_of_measurement") if st else None
+        return 1000.0 if unit == UnitOfPower.KILO_WATT else 1.0
+
+    def _grid_watts(self, state=None) -> float | None:
+        if state is None:
+            state = self.hass.states.get(self.cfg[CONF_GRID_POWER])
+        val = _as_float(state)
+        return None if val is None else val * self._grid_scale()
+
+    def _update_meter(self, now: datetime) -> None:
+        grid_w = self._grid_watts()
+        charger_w = self.charger.power_w
+        last = self._last_meter_update
+        dt = 0.0 if last is None else max(0.0, (now - last).total_seconds())
+        self._last_meter_update = now
+        if grid_w is not None:
+            self.house_w = max(0.0, grid_w - charger_w)
+            # ~30 minute moving average for planning
+            if self.house_avg_w is None:
+                self.house_avg_w = self.house_w
+            else:
+                self.house_avg_w += min(1.0, dt / 1800) * (self.house_w - self.house_avg_w)
+        # car energy since the last SoC reading
+        self._kwh_since_soc += charger_w * dt / 3_600_000
+        self.period_used_kwh = self.meter.used_kwh(now)
+
+    def _meter_stale(self, now: datetime) -> bool:
+        st = self.hass.states.get(self.cfg[CONF_GRID_POWER])
+        if st is None or st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return True
+        return (now - st.last_reported).total_seconds() > METER_STALE_AFTER
+
+    def _learn_watts_per_amp(self) -> None:
+        amps = self.charger.current_a
+        watts = self.charger.power_w
+        if amps and amps >= self.reg.min_amps and watts > 500:
+            ratio = watts / amps
+            if 100 < ratio < 1000:
+                self.watts_per_amp += 0.05 * (ratio - self.watts_per_amp)
+
+
+def _as_float(state) -> float | None:
+    if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+        return None
+    try:
+        return float(state.state)
+    except (TypeError, ValueError):
+        return None

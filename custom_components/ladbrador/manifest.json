@@ -1,0 +1,13 @@
+{
+  "domain": "ladbrador",
+  "name": "Ladbrador",
+  "after_dependencies": ["easee", "nordpool", "recorder", "tibber"],
+  "codeowners": ["@haavardj"],
+  "config_flow": true,
+  "documentation": "https://github.com/haavardj/ladbrador",
+  "integration_type": "device",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/haavardj/ladbrador/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

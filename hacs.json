@@ -1,0 +1,6 @@
+{
+  "name": "Ladbrador",
+  "homeassistant": "2025.1.0",
+  "country": ["NO"],
+  "render_readme": true
+}
