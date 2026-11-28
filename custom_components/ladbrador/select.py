@@ -21,8 +21,8 @@ class ModeSelect(LadbradorEntity, SelectEntity, RestoreEntity):
         await super().async_added_to_hass()
         # After a reload (settings changed) the mode carries over as it was.
         kept = self.hass.data.get(DOMAIN, {}).pop(self.controller.entry.entry_id, None)
-        if kept in MODES:
-            self.controller.mode = kept
+        if kept and kept[0] in MODES:
+            self.controller.mode, self.controller.mode_before_pause = kept
             return
         last = await self.async_get_last_state()
         if last and last.state in MODES:
@@ -34,6 +34,12 @@ class ModeSelect(LadbradorEntity, SelectEntity, RestoreEntity):
     @property
     def current_option(self) -> str:
         return self.controller.mode
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str]:
+        # For a "resume" button: select this option to go back to the
+        # mode that Pause interrupted.
+        return {"mode_before_pause": self.controller.mode_before_pause}
 
     async def async_select_option(self, option: str) -> None:
         await self.controller.async_set_mode(option)

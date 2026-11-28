@@ -111,6 +111,8 @@ class LadbradorController:
 
         # User settings (set by entities, restored on start)
         self.mode: str = MODE_SMART
+        # The mode Pause interrupted: where "resume" should go back to.
+        self.mode_before_pause: str = MODE_SMART
         self.departure: time = time.fromisoformat(DEFAULT_DEPARTURE)
         self.target_soc: float = DEFAULT_TARGET_SOC
         self.period_limit_kwh: float = DEFAULT_PERIOD_LIMIT_KWH
@@ -202,6 +204,7 @@ class LadbradorController:
     def _snapshot(self) -> tuple:
         return (
             self.mode,
+            self.mode_before_pause,
             self.departure,
             self.target_soc,
             self.period_limit_kwh,
@@ -225,10 +228,13 @@ class LadbradorController:
     # ------------------------------------------------------------ settings
 
     async def async_set_mode(self, mode: str) -> None:
+        if mode == MODE_PAUSE and self.mode != MODE_PAUSE:
+            self.mode_before_pause = self.mode
         self.mode = mode
         self._last_change = float("-inf")  # act on a user's choice at once
         if mode == MODE_OFF:
             await self._release()
+        self.replan()
         await self._control(force=True)
 
     async def async_set_departure(self, value: time) -> None:
@@ -423,7 +429,9 @@ class LadbradorController:
     def replan(self) -> None:
         now = dt_util.now()
         self.energy_needed_kwh = self.compute_energy_needed()
-        if not self._connected:
+        if not self._connected or self.mode != MODE_SMART:
+            # Only Smart follows a plan. In the other modes there is no
+            # next start or planned end to show.
             self.plan = Plan()
         else:
             dep = next_departure(now, self.departure.hour, self.departure.minute)
@@ -453,6 +461,8 @@ class LadbradorController:
         mono = self._mono()
         self._update_meter(now)
         self._learn_watts_per_amp()
+        # Follows the energy delivered since the last battery reading.
+        self.energy_needed_kwh = self.compute_energy_needed()
 
         # Unknown charger status (cloud dropout, restart): assume the cable
         # is where it was, and keep regulating a session that was running.
@@ -468,6 +478,7 @@ class LadbradorController:
                 # Session over: one-shot modes go back to smart.
                 if self.mode in (MODE_NOW, MODE_PAUSE):
                     self.mode = MODE_SMART
+                self.mode_before_pause = MODE_SMART
                 self.plan = Plan()
 
         # Blue LEDs while Ladbrador controls the charger, as under Tibber.
@@ -580,7 +591,9 @@ class LadbradorController:
             self.status = ST_STALE_METER
         elif charging and target == 0:
             self.status = ST_PEAK_PAUSE
-        elif charging and target < self._max_amps() and base_status == ST_CHARGING:
+        elif charging and self.setpoint < self._max_amps() and base_status == ST_CHARGING:
+            # By the current that is set: the target moves with the house
+            # load, and the status would flicker with it.
             self.status = ST_LIMITED
         else:
             self.status = base_status

@@ -38,5 +38,8 @@ async def _async_reload(hass: HomeAssistant, entry: LadbradorConfigEntry) -> Non
     new controller takes over at the current limit, in the same mode."""
     controller = entry.runtime_data
     controller.reloading = True
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = controller.mode
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = (
+        controller.mode,
+        controller.mode_before_pause,
+    )
     await hass.config_entries.async_reload(entry.entry_id)

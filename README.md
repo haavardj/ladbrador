@@ -117,7 +117,7 @@ gave it):
 
 | Entity | What it does |
 |---|---|
-| `select.<name>_mode` | *Smart*, *Charge now*, *Pause* or *Off*. *Charge now* and *Pause* last until you unplug. |
+| `select.<name>_mode` | *Smart*, *Charge now*, *Pause* or *Off*. *Charge now* and *Pause* last until you unplug. Only *Smart* follows a plan. The attribute `mode_before_pause` holds the mode that *Pause* interrupted, for a resume button. |
 | `time.<name>_departure` | When the car must be charged. |
 | `number.<name>_target_battery_level` | Battery level to charge to. |
 | `number.<name>_energy_limit_per_hour` | kWh the house may use per hour. Set it just under your capacity step, e.g. 10 for the 5–10 kW step. |

@@ -440,3 +440,77 @@ async def test_setup_flow_refuses_fixed_price_with_tibber(rig, freezer):
     assert result["data"]["min_amps"] == 6 and "soc_sensor" not in result["data"]
     rig.entry = result["result"]
     await rig.settle()
+
+
+# ------------------------------------------- found in the first live session
+
+
+async def test_the_plan_shows_only_in_smart_mode(rig, freezer):
+    freezer.move_to(NOON)
+    await rig.add_charger("awaiting_start")
+    await rig.add_ladbrador(
+        price_regime="norgespris", grid_fee_day=0.231, grid_fee_night=0.116
+    )
+    c = rig.controller
+    assert c.plan.slots and c.plan.cost is not None
+
+    for mode in ("pause", "now", "off"):
+        await c.async_set_mode(mode)
+        assert c.plan.slots == [], mode
+        assert c.plan.next_start(dt_util.now()) is None and c.plan.cost is None
+
+    await c.async_set_mode("smart")
+    assert dt_util.as_local(c.plan.start).hour == 22
+
+
+async def test_pause_remembers_the_mode_to_resume(rig, freezer):
+    freezer.move_to(NOON)
+    await rig.add_charger("charging")
+    await rig.add_ladbrador()
+    c = rig.controller
+    select = "select.car_mode"
+    assert rig.hass.states.get(select).attributes["mode_before_pause"] == "smart"
+
+    await c.async_set_mode("now")
+    await c.async_set_mode("pause")
+    await c.async_set_mode("pause")  # pressing Pause twice changes nothing
+    await rig.settle()
+    assert rig.hass.states.get(select).state == "pause"
+    assert rig.hass.states.get(select).attributes["mode_before_pause"] == "now"
+
+    # Unplugging ends the session: back to Smart, nothing to resume.
+    await rig.set_status("disconnected")
+    assert c.mode == "smart" and c.mode_before_pause == "smart"
+
+
+async def test_energy_needed_follows_the_charging(rig, freezer):
+    freezer.move_to(NOON)
+    await rig.add_charger("charging")
+    await rig.add_ladbrador()
+    c = rig.controller
+    await rig.control()
+    before = c.energy_needed_kwh  # (80 - 50) % of 77 kWh / 0.9
+    assert before == pytest.approx(25.67, abs=0.01)
+
+    # Six minutes at 7 kW: 0.7 kWh delivered, no new battery reading.
+    rig.hass.states.async_set(POWER, "7.0", {"unit_of_measurement": "kW"})
+    await rig.control()
+    freezer.tick(timedelta(minutes=6))
+    await rig.control()
+    assert c.energy_needed_kwh == pytest.approx(before - 0.7, abs=0.02)
+
+
+async def test_status_is_limited_while_the_set_current_is_below_maximum(rig, freezer):
+    freezer.move_to(NOON)
+    await rig.add_charger("charging", limit=20)
+    await rig.add_ladbrador()
+    c = rig.controller
+    # Raised in halves at setup, 20 -> 26 A; the budget allows 32 A.
+    assert rig.limits == [26] and c.desired == 32
+    assert c.status == "limited"
+    # Next half step, 26 -> 29 A. The last 3 A are under the 4 A step, so
+    # it stays there, and the status stays "limited" without flicker.
+    await rig.control()
+    assert c.setpoint == 29 and c.status == "limited"
+    await rig.control(300)
+    assert c.setpoint == 29 and c.desired == 32 and c.status == "limited"
