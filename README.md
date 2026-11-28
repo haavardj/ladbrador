@@ -121,7 +121,7 @@ gave it):
 | `time.<name>_departure` | When the car must be charged. |
 | `number.<name>_target_battery_level` | Battery level to charge to. |
 | `number.<name>_energy_limit_per_hour` | kWh the house may use per hour. Set it just under your capacity step, e.g. 10 for the 5–10 kW step. |
-| `sensor.<name>_status` | What Ladbrador is doing. Its attributes hold the plan. |
+| `sensor.<name>_status` | What Ladbrador is doing. Its attributes hold the plan (`plan`: blocks with start, end, kWh and average price) and the prices it ranks by (`prices`: one per hour, energy price plus grid fee). |
 | `sensor.<name>_energy_needed` | kWh still needed. |
 | `sensor.<name>_next_charging_start`, `_planned_end`, `_planned_cost` | The plan. |
 | `sensor.<name>_charger_current_limit` | The current Ladbrador has set. |
@@ -145,6 +145,46 @@ entities:
   - sensor.elbil_next_charging_start
   - sensor.elbil_planned_end
   - sensor.elbil_energy_used_this_hour
+```
+
+### Showing the plan
+
+With [apexcharts-card](https://github.com/RomRider/apexcharts-card), this
+chart shows the price of each hour, with the hours Ladbrador plans to
+charge in amber:
+
+```yaml
+type: custom:apexcharts-card
+header: {show: true, title: Charging plan}
+graph_span: 24h
+span: {start: hour, offset: -1h}
+now: {show: true}
+apex_config:
+  chart: {stacked: true}
+  dataLabels: {enabled: false}
+series:
+  - entity: sensor.elbil_status
+    name: Charging
+    type: column
+    color: "#FFB627"
+    data_generator: |
+      const plan = entity.attributes.plan || [];
+      const on = (t) => plan.some(b => t >= Date.parse(b.start) && t < Date.parse(b.end));
+      return (entity.attributes.prices || []).map(p => {
+        const t = Date.parse(p.start);
+        return [t, on(t) ? p.price : null];
+      });
+  - entity: sensor.elbil_status
+    name: Price
+    type: column
+    color: "#5C6B80"
+    data_generator: |
+      const plan = entity.attributes.plan || [];
+      const on = (t) => plan.some(b => t >= Date.parse(b.start) && t < Date.parse(b.end));
+      return (entity.attributes.prices || []).map(p => {
+        const t = Date.parse(p.start);
+        return [t, on(t) ? null : p.price];
+      });
 ```
 
 ## How it works

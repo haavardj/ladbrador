@@ -514,3 +514,21 @@ async def test_status_is_limited_while_the_set_current_is_below_maximum(rig, fre
     assert c.setpoint == 29 and c.status == "limited"
     await rig.control(300)
     assert c.setpoint == 29 and c.desired == 32 and c.status == "limited"
+
+
+async def test_status_lists_the_ranked_prices_per_hour(rig, freezer):
+    freezer.move_to(NOON)
+    await rig.add_charger("awaiting_start")
+    await rig.add_ladbrador(
+        price_regime="norgespris", grid_fee_day=0.231, grid_fee_night=0.116
+    )
+    await rig.settle()
+    attrs = rig.hass.states.get("sensor.car_status").attributes
+    prices = attrs["prices"]
+    # Today and tomorrow, one price per hour, from midnight today
+    assert len(prices) == 48
+    assert prices[0]["start"].startswith("2026-11-28T00:00:00+01:00")
+    by_hour = {p["start"][11:13]: p["price"] for p in prices[:24]}
+    assert by_hour["12"] == pytest.approx(0.631) and by_hour["23"] == pytest.approx(0.516)
+    # The plan blocks fall on the cheap night hours
+    assert attrs["plan"][0]["start"].startswith("2026-11-28T22:00")

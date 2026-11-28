@@ -15,7 +15,7 @@ from homeassistant.components.sensor import (
 from homeassistant.const import UnitOfElectricCurrent, UnitOfEnergy
 from homeassistant.util import dt as dt_util
 
-from .const import STATUSES
+from .const import CONF_PERIOD_MINUTES, STATUSES
 from .controller import LadbradorController
 from .entity import LadbradorEntity
 
@@ -82,6 +82,9 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
 
 class LadbradorSensor(LadbradorEntity, SensorEntity):
     entity_description: LadbradorSensorDescription
+    # The price list changes twice a day and is long; keep it out of the
+    # recorder. The plan itself is recorded, for looking back at sessions.
+    _unrecorded_attributes = frozenset({"prices"})
 
     def __init__(self, controller: LadbradorController, desc: LadbradorSensorDescription) -> None:
         super().__init__(controller, desc.key)
@@ -108,6 +111,7 @@ class LadbradorSensor(LadbradorEntity, SensorEntity):
             "plan_energy": round(c.plan.energy_planned_kwh, 2),
             "prices_until": c.prices[-1].end.isoformat() if c.prices else None,
             "plan": _blocks(c),
+            "prices": _prices(c),
             "last_error": c.last_error,
         }
 
@@ -133,3 +137,23 @@ def _blocks(c: LadbradorController) -> list[dict[str, Any]]:
         }
         for b in out
     ]
+
+
+def _prices(c: LadbradorController) -> list[dict[str, Any]]:
+    """The prices the plan ranks by (energy price plus grid fee, after
+    strømstøtte), one per metering period, from the start of today. For
+    showing the plan against the prices, as a chart."""
+    period_s = int(c.cfg[CONF_PERIOD_MINUTES]) * 60
+    today = dt_util.start_of_local_day().timestamp()
+    out: list[dict[str, Any]] = []
+    last_period = None
+    for s in c.prices:
+        ts = s.start.timestamp()
+        if s.price is None or ts < today:
+            continue
+        period = ts // period_s
+        if period == last_period:
+            continue
+        last_period = period
+        out.append({"start": dt_util.as_local(s.start).isoformat(), "price": round(s.price, 4)})
+    return out
