@@ -19,7 +19,7 @@
       },
       "prices": {
         "title": "Priser",
-        "description": "Energileddet i nettleien legges til prisen når Ladbrador rangerer tidsrom. Dag er 06–22, natt 22–06, alle dager i uka. La stå 0 hvis energileddet er likt hele døgnet.",
+        "description": "Energileddet i nettleien legges til prisen når Ladbrador rangerer tidsrom. Dag er 06–22, natt 22–06, alle dager i uka. La stå 0 hvis energileddet er likt hele døgnet. Når de billigste timene er spredt utover natta, lader Ladbrador i én blokk i stedet hvis det koster høyst prisbåndet mer per kWh, og holder tida før avreise fri når det går.",
         "data": {
           "nordpool_entry": "Nord Pool-integrasjon",
           "nordpool_area": "Nord Pool-område",
@@ -27,7 +27,9 @@
           "fixed_price": "Energipris (per kWh uten mva., Norgespris eller fastpris)",
           "subsidy_threshold": "Terskel for strømstøtte (per kWh uten mva.; 0,77 i 2026)",
           "grid_fee_day": "Energiledd nettleie, dag (per kWh)",
-          "grid_fee_night": "Energiledd nettleie, natt (per kWh)"
+          "grid_fee_night": "Energiledd nettleie, natt (per kWh)",
+          "tie_band": "Prisbånd for lading i én blokk (per kWh)",
+          "reserve_minutes": "Tid holdt fri før avreise"
         }
       },
       "car": {
@@ -80,7 +82,9 @@
           "fixed_price": "Energipris (per kWh uten mva., Norgespris eller fastpris)",
           "subsidy_threshold": "Terskel for strømstøtte (per kWh uten mva.; 0,77 i 2026)",
           "grid_fee_day": "Energiledd nettleie, dag (per kWh)",
-          "grid_fee_night": "Energiledd nettleie, natt (per kWh)"
+          "grid_fee_night": "Energiledd nettleie, natt (per kWh)",
+          "tie_band": "Prisbånd for lading i én blokk (per kWh)",
+          "reserve_minutes": "Tid holdt fri før avreise"
         }
       },
       "car": {

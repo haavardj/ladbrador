@@ -27,8 +27,10 @@ from .const import (
     CONF_PHASES,
     CONF_PRICE_REGIME,
     CONF_PRICE_SOURCE,
+    CONF_RESERVE_MINUTES,
     CONF_SOC_SENSOR,
     CONF_SUBSIDY_THRESHOLD,
+    CONF_TIE_BAND,
     CONF_TIBBER_HOME,
     CONF_VOLTS,
     DEFAULTS,
@@ -120,6 +122,14 @@ def price_schema(v: dict, nordpool: list[ConfigEntry]) -> vol.Schema:
         fields[_opt(CONF_TIBBER_HOME, v)] = sel.TextSelector()
     for key in (CONF_GRID_FEE_DAY, CONF_GRID_FEE_NIGHT):
         fields[vol.Required(key, default=v.get(key, DEFAULTS[key]))] = _num(0, 10, "any")
+    # Planner tie-break: one block instead of a split when it costs at most
+    # this much more per kWh, and time kept free before departure.
+    fields[vol.Required(CONF_TIE_BAND, default=v.get(CONF_TIE_BAND, DEFAULTS[CONF_TIE_BAND]))] = (
+        _num(0, 1, "any")
+    )
+    fields[vol.Required(
+        CONF_RESERVE_MINUTES, default=v.get(CONF_RESERVE_MINUTES, DEFAULTS[CONF_RESERVE_MINUTES])
+    )] = _num(0, 180, 15, "min")
     return vol.Schema(fields)
 
 
@@ -158,7 +168,7 @@ def electrical_schema(v: dict) -> vol.Schema:
 
 def _clean(data: dict) -> dict:
     out = dict(data)
-    for key in (CONF_PHASES, CONF_PERIOD_MINUTES, CONF_MIN_AMPS, CONF_MAX_AMPS):
+    for key in (CONF_PHASES, CONF_PERIOD_MINUTES, CONF_MIN_AMPS, CONF_MAX_AMPS, CONF_RESERVE_MINUTES):
         if key in out:
             out[key] = int(out[key])
     return out

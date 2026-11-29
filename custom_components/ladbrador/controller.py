@@ -40,7 +40,9 @@ from .const import (
     CONF_PRICE_REGIME,
     CONF_PRICE_SOURCE,
     CONF_SOC_SENSOR,
+    CONF_RESERVE_MINUTES,
     CONF_SUBSIDY_THRESHOLD,
+    CONF_TIE_BAND,
     CONF_TIBBER_HOME,
     CONF_VOLTS,
     CONTROL_INTERVAL,
@@ -448,7 +450,13 @@ class LadbradorController:
         else:
             dep = next_departure(now, self.departure.hour, self.departure.minute)
             self.plan = make_plan(
-                now, dep, self.energy_needed_kwh, self.prices, self.charge_power_kw()
+                now,
+                dep,
+                self.energy_needed_kwh,
+                self.prices,
+                self.charge_power_kw(),
+                tie_band=float(self.cfg[CONF_TIE_BAND]),
+                reserve=timedelta(minutes=int(self.cfg[CONF_RESERVE_MINUTES])),
             )
         self._notify()
 

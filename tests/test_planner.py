@@ -198,3 +198,98 @@ def test_known_cheap_hour_today_beats_an_estimated_dearer_night():
     plan = p.make_plan(now, dep, 8.0, prices, power_kw=8.0)
     assert plan.start == midnight.replace(hour=13) and plan.end == midnight.replace(hour=14)
     assert not plan.uses_unknown_prices
+
+
+# ------------------------------------------- tie-break (thread TH-001)
+
+
+def night_prices(midnight: datetime, by_hour: dict[int, float], default: float) -> list[p.PriceSlot]:
+    """22:00 the evening before to 08:00, one price per hour (4 slots each)."""
+    start = midnight - timedelta(hours=2)
+    out = []
+    for q in range(10 * 4):
+        t = start + q * p.SLOT
+        out.append(p.PriceSlot(t, t + p.SLOT, by_hour.get(t.hour, default)))
+    return out
+
+
+MID = datetime(2026, 11, 29, 0, 0, tzinfo=TZ)
+NOW = MID - timedelta(hours=2)          # 22:00
+DEP = MID + timedelta(hours=7)          # 07:00
+
+
+def hours_of(plan):
+    return sorted({s.start.hour for s in plan.slots})
+
+
+def test_near_equal_prices_give_one_block_not_a_split():
+    # 23 and 03 are a fraction of an øre cheaper than the rest: greedy would
+    # charge 23:00 and 03:00. A single block costs only 0.5 øre/kWh more.
+    prices = night_prices(MID, {23: 0.370, 3: 0.371}, 0.375)
+    plan = p.make_plan(NOW, DEP, 14.0, prices, power_kw=7.0)
+    # 22-23 and 23-00 cost the same; the earlier block wins.
+    assert hours_of(plan) == [22, 23]
+    assert plan.feasible
+
+
+def test_a_real_price_difference_keeps_the_split():
+    # One block would cost 10 øre/kWh more on average: above the 5 øre band.
+    prices = night_prices(MID, {23: 0.30, 3: 0.30}, 0.50)
+    plan = p.make_plan(NOW, DEP, 14.0, prices, power_kw=7.0)
+    assert hours_of(plan) == [3, 23]
+
+
+def test_the_last_hour_before_departure_is_kept_free_when_it_costs_nothing():
+    # 06:00 is cheapest by a hair; greedy would use it and split the night.
+    prices = night_prices(MID, {6: 0.370, 3: 0.372, 4: 0.372, 5: 0.372}, 0.40)
+    plan = p.make_plan(NOW, DEP, 14.0, prices, power_kw=7.0)
+    assert hours_of(plan) == [3, 4]
+    assert plan.end <= DEP - timedelta(hours=1)
+
+
+def test_the_last_hour_is_used_when_it_is_clearly_cheaper():
+    prices = night_prices(MID, {6: 0.30}, 0.40)
+    plan = p.make_plan(NOW, DEP, 7.0, prices, power_kw=7.0)
+    assert hours_of(plan) == [6]
+
+
+def test_flat_prices_charge_in_one_block_from_the_start():
+    prices = night_prices(MID, {}, 0.374)
+    plan = p.make_plan(NOW, DEP, 10.0, prices, power_kw=7.0)
+    assert hours_of(plan) == [22, 23]  # earliest block, 1.4 h at full power
+    assert plan.end == NOW + timedelta(hours=1, minutes=30)
+
+
+def test_the_block_search_is_fast_enough_for_two_days_of_quarters():
+    import time
+    start = datetime(2026, 11, 29, 0, 0, tzinfo=TZ)
+    prices = [p.PriceSlot(start + i * p.SLOT, start + (i + 1) * p.SLOT, 0.37 + (i % 7) * 0.0001)
+              for i in range(48 * 4)]
+    t0 = time.perf_counter()
+    plan = p.make_plan(start, start + timedelta(hours=40), 40.0, prices, power_kw=7.0)
+    assert plan.feasible
+    assert time.perf_counter() - t0 < 0.5
+
+
+def test_a_partly_used_first_hour_is_charged_at_its_end():
+    # 22:00 is a little dearer than 23:00-04:00 and a little cheaper than
+    # 05:00. The cheapest plan needs 1 kWh of 22:00: charge it at 22:45, next
+    # to the block, not at 22:00 with a pause after it (Håvard, 2026-11-29).
+    prices = night_prices(MID, {22: 0.337, 0: 0.290, 1: 0.314, 2: 0.314, 3: 0.313,
+                                4: 0.315, 5: 0.342, 6: 0.466}, 0.313)
+    plan = p.make_plan(NOW, DEP, 40.0, prices, power_kw=6.5)
+    assert len(plan.slots) and plan.feasible
+    assert plan.start == MID - timedelta(minutes=75)        # 22:45
+    assert plan.end == MID + timedelta(hours=5)             # 05:00
+    ends = [s.end for s in plan.slots]
+    assert all(s.start == e for s, e in zip(plan.slots[1:], ends))  # one block
+    greedy = p.make_plan(NOW, DEP, 40.0, prices, power_kw=6.5, tie_band=0, reserve=timedelta(0))
+    assert plan.cost == pytest.approx(greedy.cost)          # same hours, same cost
+
+
+def test_a_partly_used_last_hour_is_charged_at_its_start():
+    prices = night_prices(MID, {0: 0.30, 1: 0.30, 2: 0.31}, 0.40)
+    plan = p.make_plan(NOW, DEP, 15.0, prices, power_kw=6.5)
+    # 6.5 + 6.5 + 2.0 kWh: the last 2 kWh take 02:00-02:30, right after the block
+    assert plan.start == MID and plan.end == MID + timedelta(hours=2, minutes=30)
+    assert all(a.end == b.start for a, b in zip(plan.slots, plan.slots[1:]))

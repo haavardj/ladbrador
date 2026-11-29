@@ -40,6 +40,9 @@ REGIME_NORGESPRIS = "norgespris"
 REGIME_FIXED = "fixed"
 PRICE_REGIMES = [REGIME_SPOT, REGIME_NORGESPRIS, REGIME_FIXED]
 CONF_SUBSIDY_THRESHOLD = "subsidy_threshold"
+# Planner tie-break (see planner.make_plan)
+CONF_TIE_BAND = "tie_band"
+CONF_RESERVE_MINUTES = "reserve_minutes"
 # Strømstønad: 90 % of the hourly area spot price above the threshold
 # (lov om Norgespris og strømstønad til husholdninger § 6). Not with
 # Norgespris (§ 8). Threshold 77 øre/kWh excl. VAT in 2026.
@@ -49,6 +52,8 @@ DEFAULTS = {
     # Norgespris 2026 excluding VAT (Nord-Norge has no VAT on electricity)
     CONF_FIXED_PRICE: 0.40,
     CONF_SUBSIDY_THRESHOLD: 0.77,
+    CONF_TIE_BAND: 0.05,
+    CONF_RESERVE_MINUTES: 60,
     CONF_PRICE_SOURCE: PRICE_TIBBER,
     CONF_NORDPOOL_AREA: "NO4",
     CONF_TIBBER_HOME: "",

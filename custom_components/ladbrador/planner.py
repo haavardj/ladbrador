@@ -183,12 +183,29 @@ def _slot_end(t: datetime) -> datetime:
     return base.replace(minute=0) + timedelta(minutes=minute)
 
 
+# When the cheapest slots are split into several blocks, or use the last
+# hour before departure, a single block that costs at most this much more
+# per kWh is chosen instead (NOK/kWh). Starting charging on a pack that has
+# cooled during a long pause can cost extra energy for heating it (measured
+# +2.5 kWh for one charge after a night at -20 C, LUT 2021), and a car may
+# fail to resume after a pause. On nights with nearly flat prices, a split
+# saves next to nothing.
+# Default; set per installation in the options (CONF_TIE_BAND).
+TIE_BAND = 0.05
+# Keep this last stretch before departure free when it costs nothing: room
+# to catch up if charging was held back.
+# Default; set per installation in the options (CONF_RESERVE_MINUTES).
+RESERVE = timedelta(hours=1)
+
+
 def make_plan(
     now: datetime,
     departure: datetime,
     energy_needed_kwh: float,
     prices: list[PriceSlot],
     power_kw: float,
+    tie_band: float = TIE_BAND,
+    reserve: timedelta = RESERVE,
 ) -> Plan:
     """Choose slots between now and departure.
 
@@ -198,6 +215,13 @@ def make_plan(
     and the coming night is usually cheaper than the hours known today.
     Slots with no price and no estimate are used last, earliest first.
     The plan is redone when prices arrive.
+
+    Tie-break: if the cheapest choice is split into more than one block,
+    or runs into the last `reserve` before departure, a single contiguous
+    block is used instead when it costs at most `tie_band` more per kWh.
+    Blocks that leave the reserve free come first, then the cheapest,
+    then the earliest. The charging current is never lowered to spread
+    the energy: a car awake at low current loses more.
     """
     plan = Plan(energy_needed_kwh=max(0.0, energy_needed_kwh))
     if plan.energy_needed_kwh <= 0 or power_kw <= 0 or departure <= now:
@@ -213,28 +237,115 @@ def make_plan(
 
     index = PriceIndex(prices)
 
+    def ranked_price(s: PriceSlot) -> float | None:
+        if s.price is not None:
+            return s.price
+        return index.at(s.start.timestamp() - DAY_S)
+
     def rank(s: PriceSlot) -> tuple[float, datetime]:
-        price = s.price
-        if price is None:
-            price = index.at(s.start.timestamp() - DAY_S)
+        price = ranked_price(s)
         return (math.inf if price is None else price, s.start)
 
-    chosen: list[PlannedSlot] = []
-    remaining = plan.energy_needed_kwh
-    for s in sorted(slots, key=rank):
-        if remaining <= 1e-9:
-            break
-        cap = power_kw * usable_hours(s)
-        if cap <= 0:
-            continue
-        kwh = min(cap, remaining)
-        # Keep the slot's real start: clipping it to `now` would make the
-        # running slot look like it starts a moment in the future.
-        chosen.append(PlannedSlot(s.start, min(s.end, departure), s.price, kwh))
-        remaining -= kwh
-        if s.price is None:
-            plan.uses_unknown_prices = True
+    def fill(order: list[PriceSlot]) -> tuple[list[PlannedSlot], float]:
+        chosen: list[PlannedSlot] = []
+        remaining = plan.energy_needed_kwh
+        for s in order:
+            if remaining <= 1e-9:
+                break
+            cap = power_kw * usable_hours(s)
+            if cap <= 0:
+                continue
+            kwh = min(cap, remaining)
+            # Keep the slot's real start: clipping it to `now` would make the
+            # running slot look like it starts a moment in the future.
+            chosen.append(PlannedSlot(s.start, min(s.end, departure), s.price, kwh))
+            remaining -= kwh
+        return chosen, remaining
 
+    def cost(chosen: list[PlannedSlot]) -> float:
+        total = 0.0
+        for c in chosen:
+            price = c.price if c.price is not None else index.at(c.start.timestamp() - DAY_S)
+            if price is None:
+                return math.inf
+            total += price * c.kwh
+        return total
+
+    def blocks(chosen: list[PlannedSlot]) -> int:
+        ordered = sorted(chosen, key=lambda c: c.start)
+        return sum(1 for i, c in enumerate(ordered) if i == 0 or c.start > ordered[i - 1].end)
+
+    in_reserve = lambda chosen: max(c.end for c in chosen) > departure - reserve  # noqa: E731
+
+    timeline = sorted(slots, key=lambda s: s.start)
+
+    def compact(chosen: list[PlannedSlot]) -> list[PlannedSlot] | None:
+        """Same hours and energy per hour, packed into one block.
+
+        All quarters of an hour cost the same (billed per hour), so the
+        energy of a partly used first hour goes at the end of that hour and
+        the energy of a partly used last hour at its start. Only when the
+        hours are consecutive and every hour between first and last is
+        fully used; otherwise None.
+        """
+        per_hour: dict[int, float] = {}
+        for c in chosen:
+            key = int(c.start.timestamp()) // 3600
+            per_hour[key] = per_hour.get(key, 0.0) + c.kwh
+        hours = sorted(per_hour)
+        if hours != list(range(hours[0], hours[-1] + 1)):
+            return None
+        in_hour: dict[int, list[PriceSlot]] = {}
+        for s in timeline:
+            if usable_hours(s) > 0:
+                in_hour.setdefault(int(s.start.timestamp()) // 3600, []).append(s)
+        packed: list[PlannedSlot] = []
+        for n, h in enumerate(hours):
+            hour_slots = in_hour.get(h, [])
+            if len({ranked_price(s) for s in hour_slots}) > 1:
+                return None  # quarters priced apart (15-minute billing): keep as is
+            capacity = sum(power_kw * usable_hours(s) for s in hour_slots)
+            if 0 < n < len(hours) - 1 and per_hour[h] < capacity - 1e-6:
+                return None  # a gap inside the block
+            # First hour: fill from its end; otherwise from its start.
+            order = list(reversed(hour_slots)) if n == 0 and len(hours) > 1 else hour_slots
+            left = per_hour[h]
+            for s in order:
+                if left <= 1e-9:
+                    break
+                kwh = min(power_kw * usable_hours(s), left)
+                packed.append(PlannedSlot(s.start, min(s.end, departure), s.price, kwh))
+                left -= kwh
+        return packed if blocks(packed) == 1 else None
+
+    chosen, remaining = fill(sorted(slots, key=rank))
+    if remaining <= 1e-6 and chosen and blocks(chosen) > 1:
+        chosen = compact(chosen) or chosen
+    if remaining <= 1e-6 and chosen and (blocks(chosen) > 1 or in_reserve(chosen)):
+        limit = cost(chosen) + tie_band * plan.energy_needed_kwh
+        best = None
+        for i in range(len(timeline)):
+            run: list[PriceSlot] = []
+            capacity = 0.0
+            for s in timeline[i:]:
+                if run and s.start > run[-1].end:
+                    break  # a gap in the price data: not contiguous
+                run.append(s)
+                capacity += power_kw * usable_hours(s)
+                if capacity < plan.energy_needed_kwh - 1e-9:
+                    continue
+                cand, left = fill(run)
+                if left <= 1e-6:
+                    c = cost(cand)
+                    if c <= limit + 1e-9:
+                        key = (in_reserve(cand), c, cand[0].start)
+                        if best is None or key < best[0]:
+                            best = (key, cand)
+                    break
+        if best is not None:
+            chosen = best[1]
+
+    plan.uses_unknown_prices = any(c.price is None for c in chosen)
     plan.slots = sorted(chosen, key=lambda s: s.start)
     plan.energy_planned_kwh = plan.energy_needed_kwh - max(0.0, remaining)
     plan.feasible = remaining <= 1e-6

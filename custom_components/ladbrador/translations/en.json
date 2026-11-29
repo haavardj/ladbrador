@@ -19,7 +19,7 @@
       },
       "prices": {
         "title": "Prices",
-        "description": "Grid energy fees are added to the price when ranking slots. Day is 06–22, night 22–06, every day of the week. Leave at 0 if your grid fee is the same all day.",
+        "description": "Grid energy fees are added to the price when ranking slots. Day is 06–22, night 22–06, every day of the week. Leave at 0 if your grid fee is the same all day. When the cheapest hours are scattered over the night, Ladbrador charges in one block instead if that costs at most the price band more per kWh, and keeps the time before departure free when it can.",
         "data": {
           "nordpool_entry": "Nord Pool integration",
           "nordpool_area": "Nord Pool area",
@@ -27,7 +27,9 @@
           "fixed_price": "Energy price (per kWh excl. VAT, Norgespris or fixed price)",
           "subsidy_threshold": "Strømstøtte threshold (per kWh excl. VAT; 0.77 in 2026)",
           "grid_fee_day": "Grid energy fee, day (per kWh)",
-          "grid_fee_night": "Grid energy fee, night (per kWh)"
+          "grid_fee_night": "Grid energy fee, night (per kWh)",
+          "tie_band": "Price band for charging in one block (per kWh)",
+          "reserve_minutes": "Time kept free before departure"
         }
       },
       "car": {
@@ -80,7 +82,9 @@
           "fixed_price": "Energy price (per kWh excl. VAT, Norgespris or fixed price)",
           "subsidy_threshold": "Strømstøtte threshold (per kWh excl. VAT; 0.77 in 2026)",
           "grid_fee_day": "Grid energy fee, day (per kWh)",
-          "grid_fee_night": "Grid energy fee, night (per kWh)"
+          "grid_fee_night": "Grid energy fee, night (per kWh)",
+          "tie_band": "Price band for charging in one block (per kWh)",
+          "reserve_minutes": "Time kept free before departure"
         }
       },
       "car": {

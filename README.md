@@ -34,7 +34,8 @@ under your limit and moves the charging to the hours that cost least.
 
 - **Plans by price.** Picks the cheapest slots between plug-in and
   departure, and plans again every 15 minutes, when new prices arrive, and
-  when the battery level or your settings change.
+  when the battery level or your settings change. When prices are nearly
+  equal, it charges in one block instead of scattered slots.
 - **Keeps the hourly limit.** Counts the house's energy this hour from a
   live power meter and gives the car only what is left, with a safety
   margin. Stays well under the limit rather than risk going over.
@@ -102,7 +103,9 @@ Then go to *Settings → Devices & services → Add integration → Ladbrador*:
    where to get spot prices.
 3. **Prices:** the Nord Pool area, your fixed price and strømstøtte
    threshold if you have a fixed price, and the grid energy fee for day
-   (06–22) and night (22–06). Enter prices without VAT.
+   (06–22) and night (22–06). Enter prices without VAT. Also the price
+   band for charging in one block (default 0.05 per kWh) and the time
+   kept free before departure (default 60 minutes); see *How it works*.
 4. **Car:** battery level sensor, usable battery capacity and charging
    efficiency.
 5. **Electrical:** phases, voltage, lowest and highest current, metering
@@ -211,6 +214,29 @@ side, each half an hour wide.
 efficiency. Ladbrador fills the cheapest slots first. Each slot can deliver the
 charger's maximum power, less what the hourly limit leaves after the
 house's usual load.
+
+Within an hour all quarters cost the same, since households are billed per
+hour. When only part of an hour is needed, Ladbrador charges at the end of
+that hour if the block continues after it, or at the start if the block
+ends there, so the hours join into one block at no extra cost. With a
+15-minute metering period the quarters can differ in price, and then
+Ladbrador leaves them where the prices put them.
+
+On nights when prices are nearly equal, the cheapest slots can be scattered
+across the night. If they are split into several blocks, or run into the
+last hour before departure, Ladbrador charges in one block instead when that
+costs at most 5 øre per kWh more. It prefers a block that leaves the last
+hour before departure free. Both values are set in *Configure*: the price
+band (0.05 per kWh by default) and the time kept free (60 minutes). Set the
+price band to 0 to rank by price alone.
+
+Why: a car that starts charging on a battery that has cooled during a long
+pause can spend extra energy heating it, and some cars fail to resume after
+a pause, while on a flat-price night a split saves next to nothing.
+Replaying every night of October 2026 and February 2026 at 10, 20 and 40
+kWh, the price band removed all but one split night and cost 0.05-0.37 %
+more over the month. Ladbrador never lowers the current to spread the
+charging, since a car awake at low current loses more.
 
 Tomorrow's spot prices arrive around 13:00. Until then, Ladbrador ranks an
 unpublished hour by the price at the same time the day before, so a car

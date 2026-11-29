@@ -420,7 +420,7 @@ async def test_setup_flow_refuses_fixed_price_with_tibber(rig, freezer):
     )
     assert result["step_id"] == "prices"
     assert [str(k) for k in result["data_schema"].schema] == [
-        "fixed_price", "grid_fee_day", "grid_fee_night",
+        "fixed_price", "grid_fee_day", "grid_fee_night", "tie_band", "reserve_minutes",
     ]
     result = await flow.async_configure(
         result["flow_id"], {"fixed_price": 0.4, "grid_fee_day": 0.231, "grid_fee_night": 0.116}
@@ -438,6 +438,8 @@ async def test_setup_flow_refuses_fixed_price_with_tibber(rig, freezer):
     assert result["type"] == "create_entry"
     assert result["data"]["price_regime"] == "norgespris"
     assert result["data"]["min_amps"] == 6 and "soc_sensor" not in result["data"]
+    # The tie-break settings take their defaults when left as they are
+    assert result["data"]["tie_band"] == 0.05 and result["data"]["reserve_minutes"] == 60
     rig.entry = result["result"]
     await rig.settle()
 
@@ -619,3 +621,37 @@ async def test_battery_reading_raises_the_need_when_not_charging(rig, freezer):
     rig.hass.states.async_set(SOC, "45", {"unit_of_measurement": "%"})
     await rig.settle()
     assert c.energy_needed_kwh == pytest.approx(35 * 0.77 / 0.9, abs=0.01)
+
+
+async def test_tie_break_settings_reach_the_planner(rig, freezer, monkeypatch):
+    from custom_components.ladbrador import controller as ctl
+
+    seen = {}
+    real = ctl.make_plan
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ctl, "make_plan", spy)
+    freezer.move_to(NOON)
+    await rig.add_charger("awaiting_start")
+    await rig.add_ladbrador(price_regime="norgespris", tie_band=0.02, reserve_minutes=30)
+    rig.controller.replan()
+    assert seen["tie_band"] == 0.02
+    assert seen["reserve"] == timedelta(minutes=30)
+
+
+async def test_tie_break_settings_default_for_older_entries(rig, freezer, monkeypatch):
+    # Entries set up before these settings existed have neither key.
+    from custom_components.ladbrador import controller as ctl
+
+    seen = {}
+    real = ctl.make_plan
+    monkeypatch.setattr(ctl, "make_plan", lambda *a, **k: (seen.update(k), real(*a, **k))[1])
+    freezer.move_to(NOON)
+    await rig.add_charger("awaiting_start")
+    await rig.add_ladbrador(price_regime="norgespris")
+    assert "tie_band" not in rig.entry.data
+    rig.controller.replan()
+    assert seen["tie_band"] == 0.05 and seen["reserve"] == timedelta(minutes=60)
