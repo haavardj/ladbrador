@@ -27,6 +27,11 @@ class RegulatorConfig:
     up_delay: float = 200.0  # s between changes when raising
     down_step: int = 2  # A; smaller decreases are ignored
     up_step: int = 4  # A; smaller increases are ignored
+    # After a pause because the period's budget ran out, restart only when
+    # there is room for this much above the minimum, and at half the
+    # allowed current. Restarting at full current while the house is busy
+    # tends to end in another pause a few minutes later.
+    restart_margin: int = 2  # A
 
 
 def allowed_charger_watts(
@@ -59,6 +64,7 @@ def next_setpoint(
     since_change: float,
     cfg: RegulatorConfig,
     hard_target: int | None = None,
+    cautious: bool = False,
 ) -> int:
     """Move from current toward target. Lower sooner than raising, raise
     in halves, ignore small changes.
@@ -67,6 +73,10 @@ def next_setpoint(
     is the amps that end it exactly at the limit (margin 1). If the current
     setpoint is above hard_target, holding it would break the limit, so
     lower to target at once, ignoring down_delay and down_step.
+
+    `cautious` applies to a restart from 0 after a pause for the budget:
+    stay paused unless the target is restart_margin above the minimum, and
+    restart at half the target (at least the minimum).
     """
     if target == current:
         return current
@@ -81,7 +91,11 @@ def next_setpoint(
     if since_change < cfg.up_delay:
         return current
     if current == 0:
-        return target
+        if not cautious:
+            return target
+        if target < cfg.min_amps + cfg.restart_margin:
+            return 0
+        return max(cfg.min_amps, math.ceil(target / 2))
     if target - current >= cfg.up_step:
         return min(target, current + math.ceil((target - current) / 2))
     return current

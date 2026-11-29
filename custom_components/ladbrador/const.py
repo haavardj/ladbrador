@@ -121,3 +121,8 @@ SMART_SWITCH_RETRY = 300
 # Easee clears the dynamic limit on reboot and plug-in; re-send ours if the
 # charger reports something else for this long after our last command.
 RESYNC_AFTER = 60
+# When the car is full, Ladbrador keeps current available for heating the
+# cabin, under the energy limit. It lowers that current as needed, but
+# raises it at most this often (seconds), since the car mostly draws
+# nothing and each change is a command to the Easee cloud.
+FULL_RAISE_DELAY = 900

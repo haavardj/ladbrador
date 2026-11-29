@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import time as monotonic_time
 from collections.abc import Callable
@@ -44,6 +45,7 @@ from .const import (
     CONF_VOLTS,
     CONTROL_INTERVAL,
     DEFAULTS,
+    FULL_RAISE_DELAY,
     DEFAULT_DEPARTURE,
     DEFAULT_PERIOD_LIMIT_KWH,
     DEFAULT_TARGET_SOC,
@@ -143,6 +145,9 @@ class LadbradorController:
         self._failures = 0
         self._last_attempt = never
         self._retry_at = never
+        # Paused because the period's budget ran out (not by the plan or
+        # the user): restart cautiously, see next_setpoint.
+        self._budget_paused = False
         # Set before a reload (settings changed): keep the charger as it is
         self.reloading = False
         self._stuck_since: float | None = None
@@ -264,8 +269,15 @@ class LadbradorController:
         if event.data["entity_id"] == self.cfg.get(CONF_SOC_SENSOR):
             new = _as_float(event.data.get("new_state"))
             if new is not None and new != self._soc_value:
+                before = self.energy_needed_kwh
                 self._soc_value = new
                 self._kwh_since_soc = 0.0
+                after = self.compute_energy_needed()
+                if self._connected and self.charger.status == "charging" and after > before:
+                    # The car's battery reading lags behind the charging
+                    # (it once reported +1 % after 3.5 kWh). Keep the need
+                    # where it was rather than plan to charge more.
+                    self._kwh_since_soc = after - before
                 self.replan()
             self.hass.async_create_task(self._control(force=True))
             return
@@ -557,8 +569,20 @@ class LadbradorController:
         since = mono - self._last_change
         if not want:
             new = 0
+            self._budget_paused = False
         else:
-            new = next_setpoint(self.setpoint, target, since, self.reg, hard_target)
+            reg = self.reg
+            if car_full:
+                # Nothing to charge: keep current available for the cabin,
+                # but raise it only now and then.
+                reg = dataclasses.replace(reg, up_delay=FULL_RAISE_DELAY)
+            new = next_setpoint(
+                self.setpoint, target, since, reg, hard_target, cautious=self._budget_paused
+            )
+            if new == 0 and self.setpoint:
+                self._budget_paused = True
+            elif new:
+                self._budget_paused = False
 
         # Someone else changed the limit (Easee app)? Re-send ours.
         actual = self.charger.dynamic_limit

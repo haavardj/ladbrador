@@ -87,3 +87,16 @@ def test_late_spikes_stay_under_limit(spike_start):
     cfg = r.RegulatorConfig()
     used = simulate_hour(lambda t: 2500 + (7000 if spike_start <= t < spike_start + 300 else 0), cfg)
     assert used <= 10.0
+
+
+def test_restart_after_a_budget_pause_is_cautious():
+    cfg = r.RegulatorConfig()
+    # Plain start from 0 (plan begins, user resumes): full target at once
+    assert r.next_setpoint(0, 20, 300, cfg) == 20
+    # After a pause for the budget: half the target, at least the minimum
+    assert r.next_setpoint(0, 20, 300, cfg, cautious=True) == 10
+    assert r.next_setpoint(0, 9, 300, cfg, cautious=True) == 6
+    # Not enough room above the minimum: stay paused
+    assert r.next_setpoint(0, 7, 300, cfg, cautious=True) == 0
+    # The usual wait before raising still applies
+    assert r.next_setpoint(0, 20, 100, cfg, cautious=True) == 0

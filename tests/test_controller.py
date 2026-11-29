@@ -532,3 +532,90 @@ async def test_status_lists_the_ranked_prices_per_hour(rig, freezer):
     assert by_hour["12"] == pytest.approx(0.631) and by_hour["23"] == pytest.approx(0.516)
     # The plan blocks fall on the cheap night hours
     assert attrs["plan"][0]["start"].startswith("2026-11-28T22:00")
+
+
+# ------------------------------------------------- found in the first night
+
+
+async def test_restart_after_a_budget_pause_starts_at_half(rig, freezer):
+    freezer.move_to("2026-11-28 11:10:00+00:00")
+    await rig.add_charger("charging")
+    await rig.add_ladbrador()
+    c = rig.controller
+    c.period_limit_kwh = 0.1  # budget spent: pause
+    await rig.control(70)
+    assert rig.limits == [0] and c.status == "peak_pause"
+
+    c.period_limit_kwh = 10.0  # room again
+    await rig.control(100)
+    assert rig.limits == [0]  # waits the usual 200 s before raising
+    await rig.control(110)
+    assert rig.limits == [0, 16]  # half of the 32 A allowed, not 32
+    await rig.control(210)
+    assert rig.limits == [0, 16, 24]  # then on in halves
+
+
+async def test_a_paused_plan_restarts_at_full_current(rig, freezer):
+    # Pause by the user, not by the budget: resuming is not cautious.
+    freezer.move_to(NOON)
+    await rig.add_charger("charging")
+    await rig.add_ladbrador()
+    await rig.controller.async_set_mode("pause")
+    await rig.controller.async_set_mode("now")
+    assert rig.limits == [0, 32]
+
+
+async def test_full_car_raises_the_limit_only_now_and_then(rig, freezer):
+    freezer.move_to(NOON)
+    await rig.add_charger("completed", limit=16)
+    await rig.add_ladbrador()
+    c = rig.controller
+    assert c.status == "done"
+    rig.limits.clear()
+    await rig.control()
+    assert len(rig.limits) == 1  # one raise toward the 32 A allowed
+    await rig.control(300)
+    await rig.control(300)
+    assert len(rig.limits) == 1  # no more within 15 minutes
+    await rig.control(300)
+    assert len(rig.limits) == 2  # the next step after 15 minutes
+    assert rig.limits[1] > rig.limits[0]
+
+
+async def test_full_car_still_lowers_at_once_for_the_limit(rig, freezer):
+    freezer.move_to("2026-11-28 11:50:00+00:00")
+    await rig.add_charger("completed", limit=32)
+    await rig.add_ladbrador()
+    rig.controller.period_limit_kwh = 1.0  # the hour is nearly used up
+    await rig.control()
+    assert rig.limits and rig.limits[-1] < 32
+
+
+async def test_a_lagging_battery_reading_does_not_raise_the_need(rig, freezer):
+    freezer.move_to(NOON)
+    await rig.add_charger("charging")
+    await rig.add_ladbrador()
+    c = rig.controller
+    c._kwh_since_soc = 3.5
+    c.replan()
+    before = c.energy_needed_kwh  # 25.67 - 3.5
+    assert before == pytest.approx(22.17, abs=0.01)
+    # The car reports only +1 % after 3.5 kWh
+    rig.hass.states.async_set(SOC, "51", {"unit_of_measurement": "%"})
+    await rig.settle()
+    assert c.energy_needed_kwh == pytest.approx(before, abs=0.01)
+    # A real catch-up reading lowers it as usual
+    rig.hass.states.async_set(SOC, "55", {"unit_of_measurement": "%"})
+    await rig.settle()
+    assert c.energy_needed_kwh == pytest.approx(25 * 0.77 / 0.9, abs=0.01)
+
+
+async def test_battery_reading_raises_the_need_when_not_charging(rig, freezer):
+    # Cabin heating from the battery while waiting: the need goes up.
+    freezer.move_to(NOON)
+    await rig.add_charger("awaiting_start")
+    await rig.add_ladbrador()
+    c = rig.controller
+    rig.hass.states.async_set(SOC, "45", {"unit_of_measurement": "%"})
+    await rig.settle()
+    assert c.energy_needed_kwh == pytest.approx(35 * 0.77 / 0.9, abs=0.01)
