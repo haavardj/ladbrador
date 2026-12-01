@@ -26,7 +26,10 @@ class RegulatorConfig:
     down_delay: float = 60.0  # s between changes when lowering
     up_delay: float = 200.0  # s between changes when raising
     down_step: int = 2  # A; smaller decreases are ignored
-    up_step: int = 4  # A; smaller increases are ignored
+    up_step: int = 4  # A; smaller increases wait small_up_delay
+    # Without this the setpoint stays up to 3 A short of the target for
+    # the rest of the hour.
+    small_up_delay: float = 300.0  # s
     # After a pause because the period's budget ran out, restart only when
     # there is room for this much above the minimum, and at half the
     # allowed current. Restarting at full current while the house is busy
@@ -67,7 +70,7 @@ def next_setpoint(
     cautious: bool = False,
 ) -> int:
     """Move from current toward target. Lower sooner than raising, raise
-    in halves, ignore small changes.
+    in halves, ignore small decreases and delay small increases.
 
     `target` is the amps that end the period at limit*margin. `hard_target`
     is the amps that end it exactly at the limit (margin 1). If the current
@@ -98,4 +101,6 @@ def next_setpoint(
         return max(cfg.min_amps, math.ceil(target / 2))
     if target - current >= cfg.up_step:
         return min(target, current + math.ceil((target - current) / 2))
+    if since_change >= cfg.small_up_delay:
+        return target
     return current

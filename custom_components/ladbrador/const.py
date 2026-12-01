@@ -131,3 +131,15 @@ RESYNC_AFTER = 60
 # raises it at most this often (seconds), since the car mostly draws
 # nothing and each change is a command to the Easee cloud.
 FULL_RAISE_DELAY = 900
+
+# The charger's power and the grid meter report a change of current at
+# different times, and house load is the difference between them. Keep
+# the last house load this long after lowering, after raising (the car
+# ramps up slowly) and after a jump in the charger's power; never longer
+# than SETTLE_MAX in all.
+SETTLE_DOWN = 20
+SETTLE_UP = 40
+SETTLE_JUMP_W = 500
+SETTLE_MAX = 60
+# A battery reading this soon after charging may still lag behind it.
+SOC_LAG = 900

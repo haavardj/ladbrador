@@ -260,14 +260,21 @@ maximum. Below 6 A it pauses the car. It lowers the current at once if
 waiting would break the limit itself. After such a pause it restarts only
 when there is room for at least 8 A, and at half the allowed current, so a
 busy house (an oven, say) does not stop and start the car every few
-minutes.
+minutes. Raises go in halves, at least 200 seconds apart; the last few amps
+(less than 4) wait 5 minutes.
+
+House load is the meter's power minus the charger's, and the two report a
+change of current up to half a minute apart. After each change, and when
+the charger's power jumps, Ladbrador keeps the last house load for 20-40
+seconds (60 at most) so that a late reading is not taken for a new load.
 
 When the car is full, Ladbrador keeps current available for heating the
 cabin, within the limit. It lowers that current when needed, but raises it
 at most every 15 minutes.
 
 The car's battery level can lag behind the charging. While the car
-charges, a new reading never raises the energy still needed.
+charges, and for 15 minutes after, a new reading never raises the energy
+still needed.
 
 Changing the settings reloads Ladbrador without letting go of the charger:
 the current limit and the mode stay as they were.

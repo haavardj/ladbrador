@@ -32,9 +32,14 @@ def test_lower_fast_but_not_twice_in_a_row():
     assert r.next_setpoint(32, 20, since_change=5, cfg=CFG) == 32
 
 
-def test_ignore_small_changes():
+def test_ignore_small_decreases():
     assert r.next_setpoint(16, 15, 999, CFG) == 16
-    assert r.next_setpoint(16, 18, 999, CFG) == 16
+
+
+def test_small_raises_wait_longer():
+    # 1 Dec 2026: 29 A for 37 minutes with 32 A allowed.
+    assert r.next_setpoint(29, 32, since_change=250, cfg=CFG) == 29
+    assert r.next_setpoint(29, 32, since_change=300, cfg=CFG) == 32
 
 
 def test_raise_slowly_in_halves():

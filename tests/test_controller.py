@@ -510,12 +510,14 @@ async def test_status_is_limited_while_the_set_current_is_below_maximum(rig, fre
     # Raised in halves at setup, 20 -> 26 A; the budget allows 32 A.
     assert rig.limits == [26] and c.desired == 32
     assert c.status == "limited"
-    # Next half step, 26 -> 29 A. The last 3 A are under the 4 A step, so
-    # it stays there, and the status stays "limited" without flicker.
+    # Next half step, 26 -> 29 A. The last 3 A are under the 4 A step and
+    # wait longer; the status stays "limited" without flicker meanwhile.
     await rig.control()
     assert c.setpoint == 29 and c.status == "limited"
-    await rig.control(300)
+    await rig.control(250)
     assert c.setpoint == 29 and c.desired == 32 and c.status == "limited"
+    await rig.control(60)
+    assert c.setpoint == 32 and c.status == "charging"
 
 
 async def test_status_lists_the_ranked_prices_per_hour(rig, freezer):
@@ -610,6 +612,83 @@ async def test_a_lagging_battery_reading_does_not_raise_the_need(rig, freezer):
     rig.hass.states.async_set(SOC, "55", {"unit_of_measurement": "%"})
     await rig.settle()
     assert c.energy_needed_kwh == pytest.approx(25 * 0.77 / 0.9, abs=0.01)
+
+
+async def test_a_lagging_battery_reading_is_caught_during_a_short_pause(rig, freezer):
+    # 1 Dec 2026: the reading came while a budget pause held the charger.
+    freezer.move_to(NOON)
+    await rig.add_charger("charging")
+    await rig.add_ladbrador()
+    rig.use_clock()
+    c = rig.controller
+    await rig.control()
+    c._kwh_since_soc = 3.5
+    c.replan()
+    before = c.energy_needed_kwh
+    await rig.set_status("awaiting_start")
+    rig.hass.states.async_set(SOC, "51", {"unit_of_measurement": "%"})
+    await rig.settle()
+    assert c.energy_needed_kwh == pytest.approx(before, abs=0.02)
+    # Long after charging, a reading that raises the need is believed.
+    rig.t += 901
+    rig.hass.states.async_set(SOC, "50.5", {"unit_of_measurement": "%"})
+    await rig.settle()
+    assert c.energy_needed_kwh == pytest.approx(29.5 * 0.77 / 0.9, abs=0.02)
+
+
+def _grid(rig, watts):
+    rig.hass.states.async_set(GRID, str(watts), {"unit_of_measurement": "W"})
+
+
+def _power(rig, kw):
+    rig.hass.states.async_set(POWER, str(kw), {"unit_of_measurement": "kW"})
+
+
+async def test_readings_out_of_step_after_lowering_do_not_pause(rig, freezer):
+    # 1 Dec 2026 01:00: the charger reported its lower power before the
+    # meter did, the house seemed to use 9 kW, and charging was paused.
+    freezer.move_to(NOON)
+    await rig.add_charger("charging", limit=29)
+    await rig.add_ladbrador(price_regime="norgespris")
+    rig.use_clock()
+    c = rig.controller
+    c.mode = "now"
+    c.setpoint = 29
+    _power(rig, 6.4)
+    _grid(rig, 8400)
+    await rig.control(300)
+    _grid(rig, 12000)  # a heater: the house uses 5.6 kW
+    for _ in range(10):  # wait out the hold after any raise
+        await rig.control()
+        if rig.limits and c.setpoint < 29:
+            break
+    lowered = c.setpoint
+    assert 6 < lowered < 29
+    house = c.house_w
+    _power(rig, lowered * 0.22)  # the charger is ahead, the meter still shows 12 kW
+    await rig.control(5)
+    assert c.house_w == house
+    assert c.setpoint == lowered
+    # Both agree again: the live reading counts.
+    _grid(rig, 3000 + lowered * 220)
+    await rig.control(60)
+    assert c.house_w == pytest.approx(3000, abs=50)
+
+
+async def test_a_flapping_charger_reading_cannot_freeze_the_house_load(rig, freezer):
+    freezer.move_to(NOON)
+    await rig.add_charger("awaiting_start")
+    await rig.add_ladbrador()
+    rig.use_clock()
+    c = rig.controller
+    await rig.control()
+    c.house_w = 1.0
+    live = False
+    for i in range(10):
+        _power(rig, 3 if i % 2 else 0)
+        await rig.control(10)
+        live = live or c.house_w != 1.0
+    assert live
 
 
 async def test_battery_reading_raises_the_need_when_not_charging(rig, freezer):

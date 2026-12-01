@@ -63,7 +63,12 @@ from .const import (
     RESUME_AFTER,
     RESUME_MIN_INTERVAL,
     RESYNC_AFTER,
+    SETTLE_DOWN,
+    SETTLE_JUMP_W,
+    SETTLE_MAX,
+    SETTLE_UP,
     SMART_SWITCH_RETRY,
+    SOC_LAG,
     ST_CHARGING,
     ST_DISCONNECTED,
     ST_DONE,
@@ -150,6 +155,11 @@ class LadbradorController:
         # Paused because the period's budget ran out (not by the plan or
         # the user): restart cautiously, see next_setpoint.
         self._budget_paused = False
+        # Charger and grid readings may be out of step, see _settle.
+        self._settle_from: float | None = None
+        self._settle_until = never
+        self._last_charger_w: float | None = None
+        self._last_charging = never
         # Set before a reload (settings changed): keep the charger as it is
         self.reloading = False
         self._stuck_since: float | None = None
@@ -275,7 +285,7 @@ class LadbradorController:
                 self._soc_value = new
                 self._kwh_since_soc = 0.0
                 after = self.compute_energy_needed()
-                if self._connected and self.charger.status == "charging" and after > before:
+                if self._connected and self._charged_lately() and after > before:
                     # The car's battery reading lags behind the charging
                     # (it once reported +1 % after 3.5 kWh). Keep the need
                     # where it was rather than plan to charge more.
@@ -480,6 +490,8 @@ class LadbradorController:
         now = dt_util.now()
         mono = self._mono()
         self._update_meter(now)
+        if self.charger.status == "charging":
+            self._last_charging = mono
         self._learn_watts_per_amp()
         # Follows the energy delivered since the last battery reading.
         self.energy_needed_kwh = self.compute_energy_needed()
@@ -493,6 +505,7 @@ class LadbradorController:
             if connected:
                 # New session: nothing delivered yet.
                 self._kwh_since_soc = 0.0
+                self._last_charging = float("-inf")
                 self.replan()
             else:
                 # Session over: one-shot modes go back to smart.
@@ -583,7 +596,9 @@ class LadbradorController:
             if car_full:
                 # Nothing to charge: keep current available for the cabin,
                 # but raise it only now and then.
-                reg = dataclasses.replace(reg, up_delay=FULL_RAISE_DELAY)
+                reg = dataclasses.replace(
+                    reg, up_delay=FULL_RAISE_DELAY, small_up_delay=float("inf")
+                )
             new = next_setpoint(
                 self.setpoint, target, since, reg, hard_target, cautious=self._budget_paused
             )
@@ -613,6 +628,7 @@ class LadbradorController:
             if await self._send_current(new, mono):
                 if new != self.setpoint:
                     self._last_change = mono
+                    self._settle(mono, SETTLE_DOWN if new < self.setpoint else SETTLE_UP)
                 self._last_command = mono
                 self.setpoint = new
 
@@ -767,8 +783,17 @@ class LadbradorController:
         last = self._last_meter_update
         dt = 0.0 if last is None else max(0.0, (now - last).total_seconds())
         self._last_meter_update = now
+        mono = self._mono()
+        if (
+            self._last_charger_w is not None
+            and abs(charger_w - self._last_charger_w) > SETTLE_JUMP_W
+        ):
+            self._settle(mono, SETTLE_DOWN)
+        self._last_charger_w = charger_w
         if grid_w is not None:
-            self.house_w = max(0.0, grid_w - charger_w)
+            if self.house_avg_w is None or mono >= self._settle_until:
+                self.house_w = max(0.0, grid_w - charger_w)
+                self._settle_from = None
             # ~30 minute moving average for planning
             if self.house_avg_w is None:
                 self.house_avg_w = self.house_w
@@ -777,6 +802,20 @@ class LadbradorController:
         # car energy since the last SoC reading
         self._kwh_since_soc += charger_w * dt / 3_600_000
         self.period_used_kwh = self.meter.used_kwh(now)
+
+    def _settle(self, mono: float, seconds: float) -> None:
+        """Keep the house load as it is until charger and grid readings
+        agree again, at most SETTLE_MAX from the first change."""
+        if self._settle_from is None:
+            self._settle_from = mono
+        self._settle_until = min(
+            max(self._settle_until, mono + seconds), self._settle_from + SETTLE_MAX
+        )
+
+    def _charged_lately(self) -> bool:
+        return (
+            self.charger.status == "charging" or self._mono() - self._last_charging < SOC_LAG
+        )
 
     def _meter_stale(self, now: datetime) -> bool:
         st = self.hass.states.get(self.cfg[CONF_GRID_POWER])
