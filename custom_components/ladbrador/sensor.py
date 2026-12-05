@@ -106,6 +106,9 @@ class LadbradorSensor(LadbradorEntity, SensorEntity):
             "desired_current": c.desired,
             "house_power": round(c.house_w),
             "watts_per_amp": round(c.watts_per_amp),
+            "kwh_per_percent": round(c.kwh_per_percent, 3),
+            "kwh_per_percent_learned": _round(c.energy_per_percent.learned, 3),
+            "learned_sessions": len(c.energy_per_percent.samples),
             "plan_feasible": c.plan.feasible,
             "plan_uses_unknown_prices": c.plan.uses_unknown_prices,
             "plan_energy": round(c.plan.energy_planned_kwh, 2),
@@ -114,6 +117,10 @@ class LadbradorSensor(LadbradorEntity, SensorEntity):
             "prices": _prices(c),
             "last_error": c.last_error,
         }
+
+
+def _round(x: float | None, digits: int) -> float | None:
+    return None if x is None else round(x, digits)
 
 
 def _blocks(c: LadbradorController) -> list[dict[str, Any]]:

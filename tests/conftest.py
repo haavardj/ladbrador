@@ -18,3 +18,4 @@ def _load(name: str):
 planner = _load("planner")
 regulator = _load("regulator")
 meter = _load("meter")
+capacity = _load("capacity")

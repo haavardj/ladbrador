@@ -107,7 +107,10 @@ Then go to *Settings → Devices & services → Add integration → Ladbrador*:
    band for charging in one block (default 0.05 per kWh) and the time
    kept free before departure (default 60 minutes); see *How it works*.
 4. **Car:** battery level sensor, usable battery capacity and charging
-   efficiency.
+   efficiency. Enter the battery's present capacity, not the capacity when
+   new: batteries lose capacity as they wear. The car may show it as
+   battery health, or an OBD reader can read it. Ladbrador also learns this
+   from charging; see *How it works*.
 5. **Electrical:** phases, voltage, lowest and highest current, metering
    period (60 minutes in Norway) and the safety margin (default 0.95).
 
@@ -210,8 +213,18 @@ side, each half an hour wide.
 
 ## How it works
 
-**Planning.** Energy needed = (target − battery level) × battery capacity ÷
-efficiency. Ladbrador fills the cheapest slots first. Each slot can deliver the
+**Planning.** Energy needed = (target − battery level) × grid energy per
+battery percent. At first that is battery capacity ÷ efficiency ÷ 100.
+Ladbrador then learns it from charging: in each session it compares the
+energy the charger delivered with the battery percent it moved, counting
+readings between 10 and 90 %. A session counts if it moves the battery at
+least 10 %, and its figure is within 0.6–1.5 times the configured one.
+From the second such session, Ladbrador plans with the median of the last
+ten. The figure covers charging losses, battery heating and wear. Only the
+configured battery sensor counts, so another car on the charger does not
+change it. The status sensor shows it as `kwh_per_percent`; turn learning
+off under *Car* to use the configured values. Ladbrador fills the cheapest
+slots first. Each slot can deliver the
 charger's maximum power, less what the hourly limit leaves after the
 house's usual load.
 

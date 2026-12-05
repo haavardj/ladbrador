@@ -16,8 +16,10 @@ from homeassistant.helpers.event import (
     async_track_time_change,
     async_track_time_interval,
 )
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .capacity import EnergyPerPercent, SessionTrace
 from .charger import EaseeCharger
 from .const import (
     COMMAND_RETRY_MAX,
@@ -30,6 +32,7 @@ from .const import (
     CONF_GRID_FEE_DAY,
     CONF_GRID_FEE_NIGHT,
     CONF_GRID_POWER,
+    CONF_LEARN_ENERGY,
     CONF_MARGIN,
     CONF_MAX_AMPS,
     CONF_MIN_AMPS,
@@ -51,6 +54,7 @@ from .const import (
     DEFAULT_DEPARTURE,
     DEFAULT_PERIOD_LIMIT_KWH,
     DEFAULT_TARGET_SOC,
+    DOMAIN,
     METER_STALE_AFTER,
     MODE_NOW,
     MODE_OFF,
@@ -168,6 +172,12 @@ class LadbradorController:
         self._last_meter_update: datetime | None = None
         self._soc_value: float | None = None
         self._kwh_since_soc = 0.0
+        # Grid kWh per battery percent, learned from charging sessions
+        configured = float(cfg[CONF_BATTERY_KWH]) / float(cfg[CONF_EFFICIENCY]) / 100
+        self.energy_per_percent = EnergyPerPercent(configured, cfg.get(CONF_SOC_SENSOR))
+        self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.energy_per_percent")
+        self._trace = SessionTrace()
+        self._session_kwh = 0.0
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
         self._busy = False
@@ -182,6 +192,7 @@ class LadbradorController:
         missing = self.charger.resolve()
         if missing:
             _LOGGER.error("Easee entities not found: %s", ", ".join(missing))
+        self.energy_per_percent.load(await self._store.async_load())
         await self._async_seed_meter()
         watch = [self.cfg[CONF_GRID_POWER], *self.charger.watched_entities]
         if self.cfg.get(CONF_SOC_SENSOR):
@@ -280,6 +291,10 @@ class LadbradorController:
                 self.meter.add(new_state.last_changed, self._grid_watts(new_state))
         if event.data["entity_id"] == self.cfg.get(CONF_SOC_SENSOR):
             new = _as_float(event.data.get("new_state"))
+            old = _as_float(event.data.get("old_state"))
+            if new is not None and old is not None and new != old:
+                if self._connected and self._charged_lately():
+                    self._trace.step(old, new, self._session_kwh)
             if new is not None and new != self._soc_value:
                 before = self.energy_needed_kwh
                 self._soc_value = new
@@ -419,15 +434,36 @@ class LadbradorController:
             return None
         return _as_float(self.hass.states.get(ent))
 
+    @property
+    def kwh_per_percent(self) -> float:
+        """Grid kWh per battery percent: learned if allowed and known,
+        otherwise from the configured capacity and efficiency."""
+        learned = self.energy_per_percent.learned
+        if learned is not None and self.cfg.get(CONF_LEARN_ENERGY, True):
+            return learned
+        return self.energy_per_percent.configured
+
     def compute_energy_needed(self) -> float:
         """kWh from the grid still needed to reach the target."""
-        eff = float(self.cfg[CONF_EFFICIENCY])
         soc = self.soc()
         if soc is None:
             need = float(self.cfg[CONF_FALLBACK_KWH])
         else:
-            need = max(0.0, self.target_soc - soc) / 100 * float(self.cfg[CONF_BATTERY_KWH]) / eff
+            need = max(0.0, self.target_soc - soc) * self.kwh_per_percent
         return max(0.0, need - self._kwh_since_soc)
+
+    def _end_session(self) -> None:
+        """Learn from the session that ended, then forget it."""
+        value = self._trace.kwh_per_percent()
+        if self.energy_per_percent.add(value):
+            _LOGGER.debug("Session: %.3f kWh per percent; learned %s", value,
+                          self.energy_per_percent.learned)
+            self._store.async_delay_save(self.energy_per_percent.dump, 10)
+        elif value is not None:
+            _LOGGER.info("Session ignored: %.3f kWh per percent is far from the configured %.3f",
+                         value, self.energy_per_percent.configured)
+        self._trace = SessionTrace()
+        self._session_kwh = 0.0
 
     def charge_power_kw(self) -> float:
         """Charging power to plan with: charger max, less what the
@@ -507,8 +543,11 @@ class LadbradorController:
                 # New session: nothing delivered yet.
                 self._kwh_since_soc = 0.0
                 self._last_charging = float("-inf")
+                self._trace = SessionTrace()
+                self._session_kwh = 0.0
                 self.replan()
             else:
+                self._end_session()
                 # Session over: one-shot modes go back to smart.
                 if self.mode in (MODE_NOW, MODE_PAUSE):
                     self.mode = MODE_SMART
@@ -802,6 +841,7 @@ class LadbradorController:
                 self.house_avg_w += min(1.0, dt / 1800) * (self.house_w - self.house_avg_w)
         # car energy since the last SoC reading
         self._kwh_since_soc += charger_w * dt / 3_600_000
+        self._session_kwh += charger_w * dt / 3_600_000
         self.period_used_kwh = self.meter.used_kwh(now)
 
     def _settle(self, mono: float, seconds: float) -> None:

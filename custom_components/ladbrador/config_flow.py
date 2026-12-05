@@ -18,6 +18,7 @@ from .const import (
     CONF_GRID_FEE_DAY,
     CONF_GRID_FEE_NIGHT,
     CONF_GRID_POWER,
+    CONF_LEARN_ENERGY,
     CONF_MARGIN,
     CONF_MAX_AMPS,
     CONF_MIN_AMPS,
@@ -141,6 +142,7 @@ def car_schema(v: dict) -> vol.Schema:
             ),
             vol.Required(CONF_BATTERY_KWH, default=v.get(CONF_BATTERY_KWH, DEFAULTS[CONF_BATTERY_KWH])): _num(5, 200, 0.5, "kWh"),
             vol.Required(CONF_EFFICIENCY, default=v.get(CONF_EFFICIENCY, DEFAULTS[CONF_EFFICIENCY])): _num(0.5, 1, 0.01),
+            vol.Required(CONF_LEARN_ENERGY, default=v.get(CONF_LEARN_ENERGY, DEFAULTS[CONF_LEARN_ENERGY])): sel.BooleanSelector(),
             vol.Required(CONF_FALLBACK_KWH, default=v.get(CONF_FALLBACK_KWH, DEFAULTS[CONF_FALLBACK_KWH])): _num(1, 200, 1, "kWh"),
         }
     )

@@ -18,6 +18,8 @@ CONF_GRID_FEE_NIGHT = "grid_fee_night"
 CONF_SOC_SENSOR = "soc_sensor"
 CONF_BATTERY_KWH = "battery_kwh"
 CONF_EFFICIENCY = "efficiency"
+# Learn grid kWh per battery percent from charging sessions
+CONF_LEARN_ENERGY = "learn_energy"
 CONF_FALLBACK_KWH = "fallback_kwh"
 CONF_VOLTS = "volts"
 CONF_PHASES = "phases"
@@ -61,6 +63,7 @@ DEFAULTS = {
     CONF_GRID_FEE_NIGHT: 0.0,
     CONF_BATTERY_KWH: 77.0,
     CONF_EFFICIENCY: 0.9,
+    CONF_LEARN_ENERGY: True,
     CONF_FALLBACK_KWH: 20.0,
     CONF_VOLTS: 230.0,
     CONF_PHASES: 1,

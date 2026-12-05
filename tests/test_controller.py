@@ -734,3 +734,45 @@ async def test_tie_break_settings_default_for_older_entries(rig, freezer, monkey
     assert "tie_band" not in rig.entry.data
     rig.controller.replan()
     assert seen["tie_band"] == 0.05 and seen["reserve"] == timedelta(minutes=60)
+
+
+async def test_energy_per_percent_is_learned_and_stored(rig, freezer, hass_storage):
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    freezer.move_to(NOON)
+    await rig.add_charger("charging")
+    await rig.add_ladbrador()
+    c = rig.controller
+    assert c.kwh_per_percent == pytest.approx(77 / 0.9 / 100)
+    await rig.control()
+    _power(rig, 7.0)
+    await rig.control()
+    # Two sessions, each 0.76 kWh from the grid per battery percent.
+    for _session in range(2):
+        for soc in range(51, 63):
+            freezer.tick(timedelta(seconds=391))
+            await rig.control()
+            rig.hass.states.async_set(SOC, str(soc), {"unit_of_measurement": "%"})
+            await rig.settle()
+        await rig.set_status("disconnected")
+        rig.hass.states.async_set(SOC, "50", {"unit_of_measurement": "%"})
+        await rig.settle()
+        await rig.set_status("charging")
+    assert len(c.energy_per_percent.samples) == 2
+    assert c.kwh_per_percent == pytest.approx(0.76, abs=0.005)
+    assert c.energy_needed_kwh == pytest.approx(30 * c.kwh_per_percent, abs=0.01)
+
+    freezer.tick(timedelta(seconds=11))
+    async_fire_time_changed(rig.hass)
+    await rig.settle()
+    stored = hass_storage[f"ladbrador.{rig.entry.entry_id}.energy_per_percent"]["data"]
+    assert stored["soc_sensor"] == SOC and len(stored["samples"]) == 2
+
+
+async def test_learning_can_be_turned_off(rig, freezer):
+    freezer.move_to(NOON)
+    await rig.add_charger("charging")
+    await rig.add_ladbrador(learn_energy=False)
+    c = rig.controller
+    c.energy_per_percent.samples = [0.76, 0.76]
+    assert c.kwh_per_percent == pytest.approx(77 / 0.9 / 100)
