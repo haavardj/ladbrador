@@ -287,6 +287,33 @@ def test_a_partly_used_first_hour_is_charged_at_its_end():
     assert plan.cost == pytest.approx(greedy.cost)          # same hours, same cost
 
 
+def night_of_5_dec(hour_3: float) -> list[p.PriceSlot]:
+    return night_prices(MID, {1: 0.3177, 2: 0.3150, 3: hour_3, 4: 0.3135, 5: 0.3142,
+                              6: 0.4296}, 0.3469)
+
+
+def test_charging_is_not_stopped_for_a_hair_cheaper_later_hour():
+    # 5 Dec 2026, 03:15: charging ahead of schedule, and the 17 kWh left fit in
+    # 03:30-06:00. Hour 03 cost 0.45 øre/kWh more than hour 05, so each redo
+    # of the plan moved the start a quarter later and stopped the car.
+    now = MID + timedelta(hours=3, minutes=15, seconds=5)
+    prices = night_of_5_dec(0.3187)
+    idle = p.make_plan(now, DEP, 17.0, prices, power_kw=6.82)
+    assert idle.start == MID + timedelta(hours=3, minutes=30)   # not charging: wait is fine
+    plan = p.make_plan(now, DEP, 17.0, prices, power_kw=6.82, charging=True)
+    assert plan.start <= now and plan.feasible
+    assert all(a.end == b.start for a, b in zip(plan.slots, plan.slots[1:]))
+    assert plan.end <= DEP - timedelta(hours=1)
+
+
+def test_charging_still_stops_for_a_real_price_difference():
+    now = MID + timedelta(hours=3, minutes=15, seconds=5)
+    # 13 kWh fit in 04:00-06:00; staying on through 03:15-04:00 at 0.60
+    # would cost more than the 5 øre/kWh band.
+    plan = p.make_plan(now, DEP, 13.0, night_of_5_dec(0.60), power_kw=6.82, charging=True)
+    assert plan.start == MID + timedelta(hours=4)
+
+
 def test_a_partly_used_last_hour_is_charged_at_its_start():
     prices = night_prices(MID, {0: 0.30, 1: 0.30, 2: 0.31}, 0.40)
     plan = p.make_plan(NOW, DEP, 15.0, prices, power_kw=6.5)

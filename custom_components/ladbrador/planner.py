@@ -206,6 +206,7 @@ def make_plan(
     power_kw: float,
     tie_band: float = TIE_BAND,
     reserve: timedelta = RESERVE,
+    charging: bool = False,
 ) -> Plan:
     """Choose slots between now and departure.
 
@@ -222,6 +223,12 @@ def make_plan(
     Blocks that leave the reserve free come first, then the cheapest,
     then the earliest. The charging current is never lowered to spread
     the energy: a car awake at low current loses more.
+
+    `charging`: the car is charging (or did a moment ago). A plan that
+    starts later than now would then stop it, so it counts as a split too,
+    and a block that keeps charging now wins within the band. The plan is
+    redone as charging goes on; without this, each redo could move the
+    start a quarter later whenever a later hour is a hair cheaper.
     """
     plan = Plan(energy_needed_kwh=max(0.0, energy_needed_kwh))
     if plan.energy_needed_kwh <= 0 or power_kw <= 0 or departure <= now:
@@ -276,6 +283,8 @@ def make_plan(
         return sum(1 for i, c in enumerate(ordered) if i == 0 or c.start > ordered[i - 1].end)
 
     in_reserve = lambda chosen: max(c.end for c in chosen) > departure - reserve  # noqa: E731
+    # Planned slots keep their real start, so the running slot starts at or before now.
+    stops_now = lambda chosen: charging and min(c.start for c in chosen) > now  # noqa: E731
 
     timeline = sorted(slots, key=lambda s: s.start)
 
@@ -321,7 +330,7 @@ def make_plan(
     chosen, remaining = fill(sorted(slots, key=rank))
     if remaining <= 1e-6 and chosen and blocks(chosen) > 1:
         chosen = compact(chosen) or chosen
-    if remaining <= 1e-6 and chosen and (blocks(chosen) > 1 or in_reserve(chosen)):
+    if remaining <= 1e-6 and chosen and (blocks(chosen) > 1 or in_reserve(chosen) or stops_now(chosen)):
         limit = cost(chosen) + tie_band * plan.energy_needed_kwh
         best = None
         for i in range(len(timeline)):
@@ -338,7 +347,7 @@ def make_plan(
                 if left <= 1e-6:
                     c = cost(cand)
                     if c <= limit + 1e-9:
-                        key = (in_reserve(cand), c, cand[0].start)
+                        key = (in_reserve(cand), stops_now(cand), c, cand[0].start)
                         if best is None or key < best[0]:
                             best = (key, cand)
                     break

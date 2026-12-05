@@ -228,7 +228,9 @@ last hour before departure, Ladbrador charges in one block instead when that
 costs at most 5 øre per kWh more. It prefers a block that leaves the last
 hour before departure free. Both values are set in *Configure*: the price
 band (0.05 per kWh by default) and the time kept free (60 minutes). Set the
-price band to 0 to rank by price alone.
+price band to 0 to rank by price alone. The same band applies while the car
+charges: Ladbrador keeps charging rather than pausing to start again in a
+slightly cheaper hour later.
 
 Why: a car that starts charging on a battery that has cooled during a long
 pause can spend extra energy heating it, and some cars fail to resume after

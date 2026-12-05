@@ -467,6 +467,7 @@ class LadbradorController:
                 self.charge_power_kw(),
                 tie_band=float(self.cfg[CONF_TIE_BAND]),
                 reserve=timedelta(minutes=int(self.cfg[CONF_RESERVE_MINUTES])),
+                charging=self._charged_lately(),
             )
         self._notify()
 
