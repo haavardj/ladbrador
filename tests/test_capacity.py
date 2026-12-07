@@ -34,11 +34,21 @@ def test_readings_near_full_are_left_out():
     assert trace.kwh_per_percent() == pytest.approx(PER)
 
 
-def test_a_falling_reading_starts_over():
-    trace = session(40, 55)
-    trace.step(55, 54, 12.0)
+def test_a_falling_reading_starts_over_a_short_trace():
+    trace = session(40, 45)
+    trace.step(45, 44, 5.0)
     assert trace.points == []
     assert trace.kwh_per_percent() is None
+
+
+def test_a_falling_reading_keeps_a_complete_measurement():
+    # 7 Dec 2026: charged 62-80 %, then heating the cabin took 80 to 76 %
+    # before the car was unplugged.
+    trace = session(62, 80)
+    trace.step(80, 79, 14.3)
+    trace.step(79, 80, 16.0)  # a top-up after heating: not counted
+    assert trace.closed
+    assert trace.kwh_per_percent() == pytest.approx(PER)
 
 
 def test_learned_after_two_sessions_as_the_median():

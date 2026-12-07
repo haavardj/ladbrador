@@ -776,3 +776,32 @@ async def test_learning_can_be_turned_off(rig, freezer):
     c = rig.controller
     c.energy_per_percent.samples = [0.76, 0.76]
     assert c.kwh_per_percent == pytest.approx(77 / 0.9 / 100)
+
+
+async def test_heating_the_cabin_after_charging_is_not_refused(rig, freezer):
+    # 7 Dec 2026: the car was full at 80 %. Pre-heating made Easee report
+    # charging again, and Ladbrador set 0 A as the target was reached.
+    freezer.move_to("2026-11-28 08:10:00+00:00")
+    await rig.add_charger("completed", limit=32)
+    await rig.add_ladbrador()
+    c = rig.controller
+    rig.hass.states.async_set(SOC, "80", {"unit_of_measurement": "%"})
+    await rig.control()
+    assert c.status == "done"
+    rig.limits.clear()
+
+    await rig.set_status("charging")  # the car heats the cabin
+    await rig.control()
+    assert 0 not in rig.limits
+    assert c.status == "done"
+
+    # The battery reading falls while the car is plugged in: still not refused.
+    rig.hass.states.async_set(SOC, "78", {"unit_of_measurement": "%"})
+    await rig.settle()
+    await rig.control()
+    assert 0 not in rig.limits
+
+    # A new session plans again.
+    await rig.set_status("disconnected")
+    await rig.set_status("awaiting_start")
+    assert c._car_stopped_at is None

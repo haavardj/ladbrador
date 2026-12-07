@@ -34,13 +34,21 @@ class SessionTrace:
 
     def __init__(self) -> None:
         self.points: list[tuple[float, float]] = []
+        self.closed = False
 
     def step(self, old_soc: float, new_soc: float, kwh: float) -> None:
         """The battery reading changed from old_soc to new_soc while the
         charger had delivered kwh in this session."""
+        if self.closed:
+            return
         if new_soc < old_soc:
-            # The car used energy (heating, a reading corrected): start over.
-            self.points.clear()
+            # The car used energy (heating the cabin after charging, a
+            # reading corrected). Keep a measurement that is complete;
+            # otherwise start over.
+            if self.kwh_per_percent() is not None:
+                self.closed = True
+            else:
+                self.points.clear()
             return
         lo, hi = SOC_RANGE
         if lo <= new_soc <= hi:

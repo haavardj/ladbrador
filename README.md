@@ -285,7 +285,10 @@ seconds (60 at most) so that a late reading is not taken for a new load.
 
 When the car is full, Ladbrador keeps current available for heating the
 cabin, within the limit. It lowers that current when needed, but raises it
-at most every 15 minutes.
+at most every 15 minutes. Once the car has stopped charging by itself, this
+holds until you unplug or change the target, also when heating the cabin
+makes the charger report charging again. The car may then top up the
+percent or two the heating used, at the price of the hour.
 
 The car's battery level can lag behind the charging. While the car
 charges, and for 15 minutes after, a new reading never raises the energy

@@ -178,6 +178,10 @@ class LadbradorController:
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.energy_per_percent")
         self._trace = SessionTrace()
         self._session_kwh = 0.0
+        # When the car stopped charging by itself in this session. After
+        # that it draws power only for heating the cabin or a top-up, and
+        # is never refused current (only held under the energy limit).
+        self._car_stopped_at: float | None = None
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
         self._busy = False
@@ -272,6 +276,8 @@ class LadbradorController:
 
     async def async_set_target_soc(self, value: float) -> None:
         self.target_soc = value
+        # A new target: plan again rather than keep the car topped up.
+        self._car_stopped_at = None
         self.replan()
         await self._control(force=True)
 
@@ -293,7 +299,11 @@ class LadbradorController:
             new = _as_float(event.data.get("new_state"))
             old = _as_float(event.data.get("old_state"))
             if new is not None and old is not None and new != old:
-                if self._connected and self._charged_lately():
+                # After the car stops by itself, energy goes to the cabin,
+                # so only the late readings of the charging itself count.
+                stopped = self._car_stopped_at
+                fresh = stopped is None or self._mono() - stopped < SOC_LAG
+                if self._connected and self._charged_lately() and fresh:
                     self._trace.step(old, new, self._session_kwh)
             if new is not None and new != self._soc_value:
                 before = self.energy_needed_kwh
@@ -545,6 +555,7 @@ class LadbradorController:
                 self._last_charging = float("-inf")
                 self._trace = SessionTrace()
                 self._session_kwh = 0.0
+                self._car_stopped_at = None
                 self.replan()
             else:
                 self._end_session()
@@ -576,7 +587,12 @@ class LadbradorController:
 
         # Do we want to charge now?
         soc = self.soc()
-        car_full = self.charger.status == "completed"
+        if self.charger.status == "completed" and self._car_stopped_at is None:
+            self._car_stopped_at = mono
+        # Full, or was full: heating the cabin before departure makes the
+        # charger report charging again (7 Dec 2026). Refusing current
+        # then makes the car heat from its battery and flag an error.
+        car_full = self.charger.status == "completed" or self._car_stopped_at is not None
         reached = soc is not None and soc >= self.target_soc and self.mode != MODE_NOW
         price_free = self._price_free
         no_prices = not self.prices and not price_free
