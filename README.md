@@ -69,73 +69,85 @@ under your limit and moves the charging to the hours that cost least.
 
 - Home Assistant 2025.1 or newer.
 - An **Easee** charger with the [Easee integration](https://github.com/nordicopen/easee_hass).
-- A **live power sensor for the whole house**, in W or kW, for example a
-  Tibber Pulse or another HAN reader.
-- For spot or fixed price: the **Nord Pool** or **Tibber** integration.
+- A **live power sensor for the full house**, in W or kW. For example, a
+  Tibber Pulse or a different HAN reader.
+- For spot price or fixed price: the **Nord Pool** or **Tibber**
+  integration.
 - Optional: a **battery level sensor** for the car, for example from the
-  [MySkoda integration](https://github.com/skodaconnect/homeassistant-myskoda).
-  Without it, Ladbrador plans for a fixed amount of energy.
+  [Škoda integration](https://www.home-assistant.io/integrations/skoda/).
+  Without this sensor, Ladbrador plans for a fixed quantity of energy.
 
 ## Installation
 
 ### HACS
 
-1. In HACS, open the menu → *Custom repositories*, add
+1. In HACS, open the menu and select *Custom repositories*. Add
    `https://github.com/haavardj/ladbrador` as an *Integration*.
-2. Install **Ladbrador** and restart Home Assistant.
+2. Install **Ladbrador**. Start Home Assistant again.
 
 ### Manual
 
-Copy `custom_components/ladbrador` into `<config>/custom_components/` and
-restart Home Assistant.
+1. Copy `custom_components/ladbrador` into `<config>/custom_components/`.
+2. Start Home Assistant again.
 
 ## Setup
 
-First turn off smart charging in your electricity supplier's app, and any
-automation that sets the charger's current. Two controllers on one charger
-will fight.
+1. Stop the smart charging in the app of your electricity supplier.
+2. Stop all automations that set the charger current.
 
-Then go to *Settings → Devices & services → Add integration → Ladbrador*:
+   **Caution:** Two controllers on one charger do not operate correctly
+   together.
 
-1. **Charger:** the Easee charger to control.
-2. **Meter and prices:** the house power sensor, your electricity contract
-   (spot price, Norgespris or fixed price) and, for spot and fixed price,
-   where to get spot prices.
-3. **Prices:** the Nord Pool area, your fixed price and strømstøtte
-   threshold if you have a fixed price, and the grid energy fee for day
-   (06–22) and night (22–06). Enter prices without VAT. Also the price
-   band for charging in one block (default 0.05 per kWh) and the time
-   kept free before departure (default 60 minutes); see *How it works*.
-4. **Car:** battery level sensor, usable battery capacity and charging
-   efficiency. Enter the battery's present capacity, not the capacity when
-   new: batteries lose capacity as they wear. The car may show it as
-   battery health, or an OBD reader can read it. Ladbrador also learns this
-   from charging; see *How it works*.
-5. **Electrical:** phases, voltage, lowest and highest current, metering
-   period (60 minutes in Norway) and the safety margin (default 0.95).
+3. Go to *Settings → Devices & services → Add integration → Ladbrador*.
+4. Enter the data in the five steps:
+   1. **Charger:** the Easee charger that Ladbrador controls.
+   2. **Meter and prices:**
+      - the power sensor for the house
+      - your electricity contract: spot price, Norgespris or fixed price
+      - for spot price and fixed price: the source of the spot prices
+   3. **Prices:** enter all prices without VAT.
+      - the Nord Pool area
+      - for fixed price: your price and the strømstøtte threshold
+      - the grid energy fee for day (06–22) and night (22–06)
+      - the price band for charging in one block (default 0.05 per kWh)
+      - the time that Ladbrador keeps free before departure (default 60
+        minutes)
 
-You can change all of these later under *Configure*.
+      Refer to *How it works* for the price band and the free time.
+   4. **Car:** the battery level sensor, the usable battery capacity and
+      the charging efficiency.
 
-## Using it
+      Enter the capacity that the battery has now, not the capacity of a
+      new battery. Batteries lose capacity when they become older. The car
+      can show this value as battery health. An OBD reader can also read
+      it. Ladbrador also learns this value during charging. Refer to *How
+      it works*.
+   5. **Electrical:** the phases, the voltage, the lowest and highest
+      current, the metering period (60 minutes in Norway) and the safety
+      margin (default 0.95).
 
-Ladbrador creates one device with these entities (`<name>` is the name you
-gave it):
+You can change all these settings later in *Configure*.
 
-| Entity | What it does |
+## Use
+
+Ladbrador makes one device with these entities. `<name>` is the name that
+you gave to the device.
+
+| Entity | Function |
 |---|---|
-| `select.<name>_mode` | *Smart*, *Charge now*, *Pause* or *Off*. *Charge now* and *Pause* last until you unplug. Only *Smart* follows a plan. The attribute `mode_before_pause` holds the mode that *Pause* interrupted, for a resume button. |
-| `time.<name>_departure` | When the car must be charged. |
-| `number.<name>_target_battery_level` | Battery level to charge to. |
-| `number.<name>_energy_limit_per_hour` | kWh the house may use per hour. Set it just under your capacity step, e.g. 10 for the 5–10 kW step. |
-| `sensor.<name>_status` | What Ladbrador is doing. Its attributes hold the plan (`plan`: blocks with start, end, kWh and average price) and the prices it ranks by (`prices`: one per hour, energy price plus grid fee). |
-| `sensor.<name>_energy_needed` | kWh still needed. |
+| `select.<name>_mode` | *Smart*, *Charge now*, *Pause* or *Off*. *Charge now* and *Pause* stay until you disconnect the car. Only *Smart* uses a plan. The attribute `mode_before_pause` contains the mode before *Pause*. Use it for a resume button. |
+| `time.<name>_departure` | The time when the car must be charged. |
+| `number.<name>_target_battery_level` | The battery level that Ladbrador charges to. |
+| `number.<name>_energy_limit_per_hour` | The kWh that the house can use in one hour. Set it a little below your capacity step. For example, set 10 for the 5–10 kW step. |
+| `sensor.<name>_status` | The work that Ladbrador does now. The attribute `plan` contains the plan: blocks with start, end, kWh and mean price. The attribute `prices` contains the prices that Ladbrador compares: one for each hour, energy price plus grid fee. |
+| `sensor.<name>_energy_needed` | The kWh that the car still needs. |
 | `sensor.<name>_next_charging_start`, `_planned_end`, `_planned_cost` | The plan. |
-| `sensor.<name>_charger_current_limit` | The current Ladbrador has set. |
-| `sensor.<name>_energy_used_this_hour` | The house's energy this hour, as Ladbrador counts it. |
-| `binary_sensor.<name>_charging_planned_now` | On during planned slots. |
+| `sensor.<name>_charger_current_limit` | The current that Ladbrador set. |
+| `sensor.<name>_energy_used_this_hour` | The energy that the house used in this hour, as Ladbrador counts it. |
+| `binary_sensor.<name>_charging_planned_now` | On during the planned periods. |
 
-While Ladbrador controls the charger it turns on the Easee *smart charging*
-switch, so the charger's LEDs turn blue.
+When Ladbrador controls the charger, it sets the Easee *smart charging*
+switch to on. Thus the lights on the charger are blue.
 
 ### Dashboard
 
@@ -153,12 +165,11 @@ entities:
   - sensor.elbil_energy_used_this_hour
 ```
 
-### Showing the plan
+### Plan chart
 
-With [apexcharts-card](https://github.com/RomRider/apexcharts-card), this
-chart shows the price of each hour as a step, with the hours Ladbrador
-plans to charge in amber. An hour is amber if any planned charging falls
-inside it.
+This chart uses [apexcharts-card](https://github.com/RomRider/apexcharts-card).
+It shows the price of each hour as a step. The hours with planned charging
+are amber. An hour is amber if a part of it has planned charging.
 
 ```yaml
 type: custom:apexcharts-card
@@ -207,120 +218,176 @@ series:
       return out;
 ```
 
-Each price is drawn as a flat step from the start of its hour to the end.
-Columns do not work well here: apexcharts-card draws the two series side by
-side, each half an hour wide.
+Each price is a flat step from the start of its hour to the end. Do not use
+columns. Apexcharts-card puts the two series next to each other, and each
+column is then only half an hour wide.
 
 ## How it works
 
-**Planning.** Energy needed = (target − battery level) × grid energy per
-battery percent. At first that is battery capacity ÷ efficiency ÷ 100.
-Ladbrador then learns it from charging: in each session it compares the
-energy the charger delivered with the battery percent it moved, counting
-readings between 10 and 90 %. A session counts if it moves the battery at
-least 10 %, and its figure is within 0.6–1.5 times the configured one.
-From the second such session, Ladbrador plans with the median of the last
-ten. The figure covers charging losses, battery heating and wear. Only the
-configured battery sensor counts, so another car on the charger does not
-change it. The status sensor shows it as `kwh_per_percent`; turn learning
-off under *Car* to use the configured values. Ladbrador fills the cheapest
-slots first. Each slot can deliver the
-charger's maximum power, less what the hourly limit leaves after the
-house's usual load.
+### Energy needed
 
-Within an hour all quarters cost the same, since households are billed per
-hour. When only part of an hour is needed, Ladbrador charges at the end of
-that hour if the block continues after it, or at the start if the block
-ends there, so the hours join into one block at no extra cost. With a
-15-minute metering period the quarters can differ in price, and then
-Ladbrador leaves them where the prices put them.
+Ladbrador uses this formula:
 
-On nights when prices are nearly equal, the cheapest slots can be scattered
-across the night. If they are split into several blocks, or run into the
-last hour before departure, Ladbrador charges in one block instead when that
-costs at most 5 øre per kWh more. It prefers a block that leaves the last
-hour before departure free. Both values are set in *Configure*: the price
-band (0.05 per kWh by default) and the time kept free (60 minutes). Set the
-price band to 0 to rank by price alone. The same band applies while the car
-charges: Ladbrador keeps charging rather than pausing to start again in a
-slightly cheaper hour later.
+    energy needed = (target − battery level) × grid energy per battery percent
 
-Why: a car that starts charging on a battery that has cooled during a long
-pause can spend extra energy heating it, and some cars fail to resume after
-a pause, while on a flat-price night a split saves next to nothing.
-Replaying every night of October 2026 and February 2026 at 10, 20 and 40
-kWh, the price band removed all but one split night and cost 0.05-0.37 %
-more over the month. Ladbrador never lowers the current to spread the
-charging, since a car awake at low current loses more.
+At the start, the grid energy per battery percent is:
 
-Tomorrow's spot prices arrive around 13:00. Until then, Ladbrador ranks an
-unpublished hour by the price at the same time the day before, so a car
-plugged in during the morning waits for the night instead of charging in
-today's dearer hours. Hours with no price and no estimate are used last.
-Today's prices are fetched once. Tomorrow's are asked for from 13:05, then
-every 15 minutes until they arrive.
+    battery capacity ÷ efficiency ÷ 100
 
-**Counting the hour.** Every reading of the power sensor counts until the
-next one, split at the hour boundary. After a restart Ladbrador recounts the
-hour from the recorder. On the author's setup the count matches the meter
-register within ±0.01 kWh.
+Then Ladbrador learns this value during charging:
 
-**Regulating.** Every 10 seconds Ladbrador computes what the car may draw for
-the rest of the hour:
+- In each charging session, Ladbrador compares the energy from the charger
+  with the change of the battery level. It uses only battery levels between
+  10 and 90 %.
+- A session is valid if the battery level increases by 10 % or more. The
+  value must also be 0.6 to 1.5 times the value from the settings.
+- After two valid sessions, Ladbrador uses the median of the last ten.
+- The value includes charging losses, battery heating and battery wear.
+- Ladbrador uses only the battery sensor in the settings. Thus a different
+  car on the same charger does not change the value.
+- The status sensor shows the value in the attribute `kwh_per_percent`.
+- To use only the values from the settings, set learning to off in *Car*.
+
+### Plan
+
+Ladbrador fills the cheapest periods first. In each period, the car can get
+the maximum power of the charger. But the car gets less if the hourly
+limit and the usual house load make this necessary.
+
+Households pay one price for each hour. Thus all quarters in one hour have
+the same cost. Sometimes Ladbrador needs only a part of an hour:
+
+- If the block continues after the hour, Ladbrador charges at the end of
+  the hour.
+- If the block stops in the hour, Ladbrador charges at the start of the
+  hour.
+
+Thus the hours make one block, and the cost does not increase. With a
+15-minute metering period, the quarters can have different prices. Then
+Ladbrador puts each quarter where its price puts it.
+
+On some nights, the prices are almost equal. Then the cheapest periods can
+be at many different times in the night. Ladbrador charges in one block if
+these two conditions are true:
+
+- The cheapest periods make more than one block, or they go into the last
+  hour before departure.
+- One block costs a maximum of 5 øre per kWh more.
+
+Ladbrador selects a block that keeps the last hour before departure free.
+You can change the two values in *Configure*: the price band (default 0.05
+per kWh) and the free time (default 60 minutes). To compare by price only,
+set the price band to 0. The price band also applies during charging.
+Ladbrador does not pause to start again in an hour that is only a little
+cheaper.
+
+The reasons:
+
+- A battery becomes cold during a long pause. When the car starts again,
+  it can use more energy to make the battery warm.
+- Some cars do not start again after a pause.
+- On a night with almost equal prices, more blocks save almost no money.
+
+A test used all nights of October 2026 and February 2026, at 10, 20 and 40
+kWh. With the price band, only one night had more than one block. The cost
+for the month was 0.05 to 0.37 % higher. Ladbrador does not decrease the
+current to make the charging longer. A car that charges at low current
+stays on longer and loses more energy.
+
+### Prices for tomorrow
+
+The spot prices for tomorrow come at approximately 13:00. Before that time,
+Ladbrador uses the price of the same hour on the day before. Thus a car that
+you connect in the morning waits for the night. It does not charge in the
+more expensive hours of today. Ladbrador uses hours with no price and no
+estimate last.
+
+Ladbrador gets the prices for today one time. It asks for the prices for
+tomorrow from 13:05. Then it asks again every 15 minutes until the prices
+come.
+
+### Energy count for the hour
+
+Each value from the power sensor counts until the next value. At the start
+of a new hour, Ladbrador divides the value between the two hours. After a
+restart, Ladbrador counts the hour again from the recorder. On the
+installation of the author, the count agrees with the meter register to
+±0.01 kWh.
+
+### Current control
+
+Every 10 seconds, Ladbrador calculates the power that the car can use for
+the remaining part of the hour:
 
     allowed W = (limit × margin − kWh used this hour) ÷ time left − house W
 
-and sets the charger to that many amps, never more than the charger's own
-maximum. Below 6 A it pauses the car. It lowers the current at once if
-waiting would break the limit itself. After such a pause it restarts only
-when there is room for at least 8 A, and at half the allowed current, so a
-busy house (an oven, say) does not stop and start the car every few
-minutes. Raises go in halves, at least 200 seconds apart; the last few amps
-(less than 4) wait 5 minutes.
+Ladbrador then sets the charger to this current in amperes. The current is
+never more than the maximum of the charger.
 
-House load is the meter's power minus the charger's, and the two report a
-change of current up to half a minute apart. After each change, and when
-the charger's power jumps, Ladbrador keeps the last house load for 20-40
-seconds (60 at most) so that a late reading is not taken for a new load.
+- Below 6 A, Ladbrador pauses the car.
+- Ladbrador decreases the current immediately if a delay would cause the
+  house to go above the limit.
+- After such a pause, Ladbrador starts the car again only when it can give
+  8 A or more. It starts at half of the allowed current. Thus a large load
+  in the house, for example an oven, does not stop and start the car every
+  few minutes.
+- Ladbrador increases the current in steps of half the difference. There
+  are a minimum of 200 seconds between the steps. For the last 4 A or less,
+  Ladbrador waits 5 minutes.
 
-When the car is full, Ladbrador keeps current available for heating the
-cabin, within the limit. It lowers that current when needed, but raises it
-at most every 15 minutes. Once the car has stopped charging by itself, this
-holds until you unplug or change the target, also when heating the cabin
-makes the charger report charging again. The car may then top up the
-percent or two the heating used, at the price of the hour.
+The house load is the power of the meter minus the power of the charger.
+After a change of current, the two can show the change up to 30 seconds
+apart. After each change, and when the power of the charger changes
+quickly, Ladbrador keeps the last house load for 20 to 40 seconds (a
+maximum of 60). Thus Ladbrador does not think that a late value is a new
+load.
 
-The car's battery level can lag behind the charging. While the car
-charges, and for 15 minutes after, a new reading never raises the energy
-still needed.
+### Full car
 
-Changing the settings reloads Ladbrador without letting go of the charger:
-the current limit and the mode stay as they were.
+When the car is full, Ladbrador keeps current available for cabin heating.
+The current stays below the limit. Ladbrador decreases this current when
+necessary. It increases it a maximum of one time in 15 minutes.
+
+After the car stops charging by itself, this continues until you disconnect
+the car or change the target. It also continues when cabin heating causes
+the charger to show charging again. The car can then charge again the one
+or two percent that the heating used, at the price of that hour.
+
+### Battery level delay
+
+The battery level from the car can come late. During charging, and for 15
+minutes after, a new battery level never increases the energy needed.
+
+### Settings
+
+When you change the settings, Ladbrador starts again but keeps control of
+the charger. The current limit and the mode do not change.
 
 ## Limitations
 
-- Easee chargers only.
-- Ladbrador does not protect your main fuse. Use a load balancer such as the
-  Easee Equalizer.
-- The 5,000 kWh monthly cap on Norgespris and strømstøtte is ignored.
-- The strømstøtte threshold changes each year. Update it in *Configure*.
+- Ladbrador supports only Easee chargers.
+- Ladbrador does not protect your main fuse. Use a load balancer, for
+  example the Easee Equalizer.
+- Ladbrador does not use the monthly limit of 5,000 kWh for Norgespris and
+  strømstøtte.
+- The strømstøtte threshold changes each year. Change it in *Configure*.
 
 ## Roadmap
 
 - More chargers and cars.
-- Grid company presets for day/night fees.
-- Capacity step tracking across the month.
+- Default day and night fees for each grid company.
+- A record of the capacity step for the full month.
 
 ## Development
 
-The planner, regulator and meter have no Home Assistant imports and are
-tested with plain pytest:
+The planner, the regulator and the meter do not use Home Assistant. Test
+them with pytest:
 
     python -m pytest tests
 
-The controller and the setup flow are tested inside Home Assistant's test
-harness, with a fake Easee charger. Those tests are skipped unless the
-harness is installed (it runs on Linux and macOS, not Windows):
+The tests for the controller and the setup flow use the Home Assistant test
+harness and a simulated Easee charger. Without the harness, pytest skips
+these tests. The harness operates on Linux and macOS, not on Windows:
 
     pip install -r requirements_test.txt
     python -m pytest tests
@@ -330,7 +397,7 @@ harness is installed (it runs on Linux and macOS, not Windows):
 Copyright © 2026 Håvard Dagenborg.
 
 Ladbrador is free software under the
-[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). You may use,
-change and share it, also commercially, as long as anyone who receives a
-changed version, or uses one over a network, can get its source code under
-the same licence.
+[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). You can use,
+change and share it, also for commercial use. But all persons who receive a
+changed version, or use it over a network, must be able to get its source
+code under the same licence.
