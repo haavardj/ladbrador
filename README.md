@@ -10,7 +10,7 @@ energy limit. It is built for the Norwegian grid tariff: the capacity step
 (*effekttrinn*), day and night grid fees, and the three ways Norwegians pay
 for electricity: spot price, Norgespris and fixed price.
 
-You set a departure time and a target battery level. Ladbrador plans the
+You set a departure time, and the charge limit in the car. Ladbrador plans the
 charging, then steers the charger's current every few seconds so that the
 house, car included, stays under the energy limit you set for each hour.
 
@@ -76,6 +76,8 @@ under your limit and moves the charging to the hours that cost least.
 - Optional: a **battery level sensor** for the car, for example from the
   [Škoda integration](https://www.home-assistant.io/integrations/skoda/).
   Without this sensor, Ladbrador plans for a fixed quantity of energy.
+- Optional: the **charge limit entity** of the car, from the same
+  integration. Without it, Ladbrador plans for a full battery.
 
 ## Installation
 
@@ -114,8 +116,8 @@ under your limit and moves the charging to the hours that cost least.
         minutes)
 
       Refer to *How it works* for the price band and the free time.
-   4. **Car:** the battery level sensor, the usable battery capacity and
-      the charging efficiency.
+   4. **Car:** the battery level sensor, the charge limit entity, the
+      usable battery capacity and the charging efficiency.
 
       Enter the capacity that the battery has now, not the capacity of a
       new battery. Batteries lose capacity when they become older. The car
@@ -137,10 +139,9 @@ you gave to the device.
 |---|---|
 | `select.<name>_mode` | *Smart*, *Charge now*, *Pause* or *Off*. *Charge now* and *Pause* stay until you disconnect the car. Only *Smart* uses a plan. The attribute `mode_before_pause` contains the mode before *Pause*. Use it for a resume button. |
 | `time.<name>_departure` | The time when the car must be charged. |
-| `number.<name>_target_battery_level` | The battery level that Ladbrador charges to. |
 | `number.<name>_energy_limit_per_hour` | The kWh that the house can use in one hour. Set it a little below your capacity step. For example, set 10 for the 5–10 kW step. |
 | `sensor.<name>_status` | The work that Ladbrador does now. The attribute `plan` contains the plan: blocks with start, end, kWh and mean price. The attribute `prices` contains the prices that Ladbrador compares: one for each hour, energy price plus grid fee. |
-| `sensor.<name>_energy_needed` | The kWh that the car still needs. |
+| `sensor.<name>_energy_needed` | An estimate of the kWh that the car still needs. |
 | `sensor.<name>_next_charging_start`, `_planned_end`, `_planned_cost` | The plan. |
 | `sensor.<name>_charger_current_limit` | The current that Ladbrador set. |
 | `sensor.<name>_energy_used_this_hour` | The energy that the house used in this hour, as Ladbrador counts it. |
@@ -158,7 +159,6 @@ entities:
   - sensor.elbil_status
   - select.elbil_mode
   - time.elbil_departure
-  - number.elbil_target_battery_level
   - number.elbil_energy_limit_per_hour
   - sensor.elbil_next_charging_start
   - sensor.elbil_planned_end
@@ -228,7 +228,11 @@ column is then only half an hour wide.
 
 Ladbrador uses this formula:
 
-    energy needed = (target − battery level) × grid energy per battery percent
+    energy needed = (charge limit − battery level) × grid energy per battery percent
+
+Ladbrador reads the charge limit from the car. It has no target of its own.
+If the settings contain no charge limit entity, Ladbrador plans for a full
+battery. If the car does not answer, Ladbrador uses the last value.
 
 At the start, the grid energy per battery percent is:
 
@@ -247,6 +251,21 @@ Then Ladbrador learns this value during charging:
   car on the same charger does not change the value.
 - The status sensor shows the value in the attribute `kwh_per_percent`.
 - To use only the values from the settings, set learning to off in *Car*.
+
+### The car stops the charging
+
+The energy needed is an estimate for the plan. Ladbrador does not use it to
+stop the charging. Only the car knows when it is full. For example, a cold
+battery needs more energy for each percent than the estimate.
+
+- Ladbrador decides when the car can charge: in the cheapest periods, and
+  below the limit for each hour.
+- The car decides how much it charges. Set the charge limit in the car.
+- Until the car stops by itself, Ladbrador keeps the energy needed at the
+  energy for one battery percent or more. Thus the plan always has a period
+  that remains, and the car continues to charge.
+- This also applies when the battery level is at the charge limit or above
+  it, and when there is no battery sensor.
 
 ### Plan
 
@@ -349,7 +368,7 @@ The current stays below the limit. Ladbrador decreases this current when
 necessary. It increases it a maximum of one time in 15 minutes.
 
 After the car stops charging by itself, this continues until you disconnect
-the car or change the target. It also continues when cabin heating causes
+the car or change the charge limit in the car. It also continues when cabin heating causes
 the charger to show charging again. The car can then charge again the one
 or two percent that the heating used, at the price of that hour.
 

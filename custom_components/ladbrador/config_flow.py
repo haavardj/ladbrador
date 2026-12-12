@@ -13,6 +13,7 @@ from .const import (
     CONF_BATTERY_KWH,
     CONF_CHARGER_DEVICE,
     CONF_EFFICIENCY,
+    CONF_CHARGE_LIMIT,
     CONF_FALLBACK_KWH,
     CONF_FIXED_PRICE,
     CONF_GRID_FEE_DAY,
@@ -139,6 +140,9 @@ def car_schema(v: dict) -> vol.Schema:
         {
             _opt(CONF_SOC_SENSOR, v): sel.EntitySelector(
                 sel.EntitySelectorConfig(domain="sensor", device_class="battery")
+            ),
+            _opt(CONF_CHARGE_LIMIT, v): sel.EntitySelector(
+                sel.EntitySelectorConfig(domain=["number", "sensor", "input_number"])
             ),
             vol.Required(CONF_BATTERY_KWH, default=v.get(CONF_BATTERY_KWH, DEFAULTS[CONF_BATTERY_KWH])): _num(5, 200, 0.5, "kWh"),
             vol.Required(CONF_EFFICIENCY, default=v.get(CONF_EFFICIENCY, DEFAULTS[CONF_EFFICIENCY])): _num(0.5, 1, 0.01),

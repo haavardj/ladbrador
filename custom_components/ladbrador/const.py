@@ -16,6 +16,8 @@ CONF_TIBBER_HOME = "tibber_home"
 CONF_GRID_FEE_DAY = "grid_fee_day"
 CONF_GRID_FEE_NIGHT = "grid_fee_night"
 CONF_SOC_SENSOR = "soc_sensor"
+# The car's own charge limit (%). Ladbrador reads it to size the plan.
+CONF_CHARGE_LIMIT = "charge_limit_entity"
 CONF_BATTERY_KWH = "battery_kwh"
 CONF_EFFICIENCY = "efficiency"
 # Learn grid kWh per battery percent from charging sessions
@@ -108,7 +110,6 @@ STATUSES = [
 
 # Defaults for user-adjustable entities
 DEFAULT_DEPARTURE = "07:00"
-DEFAULT_TARGET_SOC = 80
 DEFAULT_PERIOD_LIMIT_KWH = 10.0
 
 # Control loop timing (seconds)

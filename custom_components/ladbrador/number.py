@@ -1,16 +1,24 @@
-"""Target state of charge and the per-period energy limit."""
+"""The per-period energy limit."""
 
 from __future__ import annotations
 
 from homeassistant.components.number import NumberMode, RestoreNumber
-from homeassistant.const import PERCENTAGE, UnitOfEnergy
+from homeassistant.const import UnitOfEnergy
+from homeassistant.helpers import entity_registry as er
 
+from .const import DOMAIN
 from .entity import LadbradorEntity
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
     c = entry.runtime_data
-    async_add_entities([TargetSoc(c, "target_soc"), PeriodLimit(c, "period_limit")])
+    # Until v0.1.7 Ladbrador had its own target battery level. The car's
+    # charge limit replaces it: remove the old entity.
+    registry = er.async_get(hass)
+    old = registry.async_get_entity_id("number", DOMAIN, f"{entry.entry_id}_target_soc")
+    if old:
+        registry.async_remove(old)
+    async_add_entities([PeriodLimit(c, "period_limit")])
 
 
 class _RestoredNumber(LadbradorEntity, RestoreNumber):
@@ -24,25 +32,6 @@ class _RestoredNumber(LadbradorEntity, RestoreNumber):
 
     def _store(self, value: float) -> None:
         raise NotImplementedError
-
-
-class TargetSoc(_RestoredNumber):
-    _attr_icon = "mdi:battery-charging-80"
-    _attr_native_min_value = 10
-    _attr_native_max_value = 100
-    _attr_native_step = 5
-    _attr_native_unit_of_measurement = PERCENTAGE
-    _attr_mode = NumberMode.SLIDER
-
-    def _store(self, value: float) -> None:
-        self.controller.target_soc = value
-
-    @property
-    def native_value(self) -> float:
-        return self.controller.target_soc
-
-    async def async_set_native_value(self, value: float) -> None:
-        await self.controller.async_set_target_soc(value)
 
 
 class PeriodLimit(_RestoredNumber):

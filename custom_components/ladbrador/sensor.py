@@ -106,6 +106,7 @@ class LadbradorSensor(LadbradorEntity, SensorEntity):
             "desired_current": c.desired,
             "house_power": round(c.house_w),
             "watts_per_amp": round(c.watts_per_amp),
+            "charge_limit": c.charge_limit(),
             "kwh_per_percent": round(c.kwh_per_percent, 3),
             "kwh_per_percent_learned": _round(c.energy_per_percent.learned, 3),
             "learned_sessions": len(c.energy_per_percent.samples),

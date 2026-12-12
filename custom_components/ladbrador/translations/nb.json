@@ -34,9 +34,10 @@
       },
       "car": {
         "title": "Bil",
-        "description": "Batterikapasitet er batteriets kapasitet nå, som synker når det slites. Ladbrador lærer energien fra nettet per batteriprosent fra ladingene og bruker den fra andre lading som flytter batteriet 10 % eller mer. Uten batterisensor lader Ladbrador reserveenergien ved hver tilkobling, eller mindre hvis bilen stopper først.",
+        "description": "Batterikapasitet er batteriets kapasitet nå, som synker når det slites. Ladbrador lærer energien fra nettet per batteriprosent fra ladingene og bruker den fra andre lading som flytter batteriet 10 % eller mer. Ladbrador leser ladegrensen fra bilen for å vite hvor mye energi den skal planlegge for. Uten den entiteten planlegger den for fullt batteri; uten batterisensor planlegger den for reserveenergien ved hver tilkobling. I alle tilfeller er det bilen som stopper ladingen, ikke Ladbrador: sett ladegrensen i bilen.",
         "data": {
           "soc_sensor": "Bilens batterinivå (%)",
+          "charge_limit_entity": "Bilens ladegrense (%)",
           "battery_kwh": "Brukbar batterikapasitet",
           "efficiency": "Ladevirkningsgrad (kWh i batteriet per kWh fra nettet)",
           "learn_energy": "Lær energi per batteriprosent fra ladingen",
@@ -90,9 +91,10 @@
       },
       "car": {
         "title": "Bil",
-        "description": "Batterikapasitet er batteriets kapasitet nå, som synker når det slites. Ladbrador lærer energien fra nettet per batteriprosent fra ladingene og bruker den fra andre lading som flytter batteriet 10 % eller mer.",
+        "description": "Batterikapasitet er batteriets kapasitet nå, som synker når det slites. Ladbrador lærer energien fra nettet per batteriprosent fra ladingene og bruker den fra andre lading som flytter batteriet 10 % eller mer. Ladbrador leser ladegrensen fra bilen for å vite hvor mye energi den skal planlegge for. Uten den entiteten planlegger den for fullt batteri; uten batterisensor planlegger den for reserveenergien ved hver tilkobling. I alle tilfeller er det bilen som stopper ladingen, ikke Ladbrador: sett ladegrensen i bilen.",
         "data": {
           "soc_sensor": "Bilens batterinivå (%)",
+          "charge_limit_entity": "Bilens ladegrense (%)",
           "battery_kwh": "Brukbar batterikapasitet",
           "efficiency": "Ladevirkningsgrad",
           "learn_energy": "Lær energi per batteriprosent fra ladingen",
@@ -149,7 +151,6 @@
       "departure": { "name": "Avreise" }
     },
     "number": {
-      "target_soc": { "name": "Ønsket batterinivå" },
       "period_limit": { "name": "Energigrense per time" }
     },
     "binary_sensor": {

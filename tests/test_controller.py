@@ -25,6 +25,7 @@ from custom_components.ladbrador.const import DOMAIN  # noqa: E402
 
 GRID = "sensor.grid_power"
 SOC = "sensor.car_soc"
+CAR_LIMIT = "number.car_charge_limit"
 STATUS = "sensor.eh1_status"
 POWER = "sensor.eh1_power"
 LIMIT = "sensor.eh1_dynamic_charger_limit"
@@ -84,6 +85,7 @@ class Rig:
         hass.states.async_set(SWITCH, "off")
         hass.states.async_set(GRID, "2000", {"unit_of_measurement": "W"})
         hass.states.async_set(SOC, "50", {"unit_of_measurement": "%"})
+        hass.states.async_set(CAR_LIMIT, "80", {"unit_of_measurement": "%"})
 
         async def set_limit(call):
             self.limits.append(call.data["current"])
@@ -112,6 +114,7 @@ class Rig:
             "price_regime": "spot",
             "price_source": "none",
             "soc_sensor": SOC,
+            "charge_limit_entity": CAR_LIMIT,
             **settings,
         }
         data = {k: v for k, v in data.items() if v is not None}
@@ -222,12 +225,17 @@ async def test_each_plug_in_starts_a_new_count_without_a_battery_sensor(rig, fre
     assert rig.controller.energy_needed_kwh == 20
     assert rig.controller.status == "waiting"  # for the night
 
-    # All of it delivered: done, not "waiting for cheap power".
+    # The estimate is delivered, but the car has not stopped: more is planned.
     rig.controller._kwh_since_soc = 20.0
     rig.controller.replan()
     await rig.control()
+    assert rig.controller.status == "waiting"
+    assert rig.controller.energy_needed_kwh > 0
+
+    # The car stops by itself: done, with current kept for the cabin.
+    await rig.set_status("completed")
     assert rig.controller.status == "done"
-    assert rig.limits[-1] == 0
+    assert rig.controller.energy_needed_kwh == 0
 
 
 # ------------------------------------------- 4. Norgespris with source "none"
@@ -805,3 +813,82 @@ async def test_heating_the_cabin_after_charging_is_not_refused(rig, freezer):
     await rig.set_status("disconnected")
     await rig.set_status("awaiting_start")
     assert c._car_stopped_at is None
+
+
+async def test_only_the_car_ends_the_charging(rig, freezer):
+    # 12 Dec 2026: a cold battery took 0.92 kWh per percent, not the 0.76
+    # learned. The count reached zero at 78 % and Ladbrador set 0 A.
+    freezer.move_to("2026-11-28 00:30:00+00:00")  # 01:30 in Oslo, night fee
+    await rig.add_charger("charging")
+    await rig.add_ladbrador(price_regime="norgespris", grid_fee_day=0.231, grid_fee_night=0.116)
+    c = rig.controller
+    await rig.control()
+    rig.limits.clear()
+
+    # More energy delivered than the estimate, and the battery still at 50 %.
+    c._kwh_since_soc = 40.0
+    c.replan()
+    await rig.control()
+    assert c.energy_needed_kwh == pytest.approx(c.kwh_per_percent)
+    assert c.plan.active(dt_util.now())
+    assert 0 not in rig.limits
+
+    # The battery reaches the charge limit, but the car still charges.
+    rig.hass.states.async_set(SOC, "80", {"unit_of_measurement": "%"})
+    await rig.settle()
+    await rig.control()
+    assert 0 not in rig.limits
+    assert c.status != "done"
+
+    # The car stops: now it is done.
+    await rig.set_status("completed")
+    assert c.status == "done"
+    assert c.energy_needed_kwh == 0
+    assert 0 not in rig.limits
+
+
+async def test_the_charge_limit_of_the_car_sets_the_energy_to_plan_for(rig, freezer):
+    freezer.move_to(NOON)
+    await rig.add_charger("awaiting_start")
+    await rig.add_ladbrador()
+    c = rig.controller
+    per_percent = c.kwh_per_percent
+    assert c.energy_needed_kwh == pytest.approx(30 * per_percent)
+
+    # A new limit in the car: the plan follows.
+    rig.hass.states.async_set(CAR_LIMIT, "70", {"unit_of_measurement": "%"})
+    await rig.settle()
+    assert c.energy_needed_kwh == pytest.approx(20 * per_percent)
+    assert c.plan.energy_planned_kwh == pytest.approx(20 * per_percent, abs=0.01)
+
+    # The car does not answer: the last limit stays.
+    rig.hass.states.async_set(CAR_LIMIT, "unavailable")
+    await rig.settle()
+    assert c.energy_needed_kwh == pytest.approx(20 * per_percent)
+
+
+async def test_without_a_charge_limit_the_plan_is_for_a_full_battery(rig, freezer):
+    freezer.move_to(NOON)
+    await rig.add_charger("awaiting_start")
+    await rig.add_ladbrador(charge_limit_entity=None)
+    c = rig.controller
+    assert c.energy_needed_kwh == pytest.approx(50 * c.kwh_per_percent)
+
+
+async def test_the_old_target_entity_is_removed(rig, freezer):
+    freezer.move_to(NOON)
+    await rig.add_charger("disconnected")
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="Car",
+        data={"charger_device": rig.device_id, "grid_power_sensor": GRID,
+              "price_regime": "spot", "price_source": "none"},
+    )
+    entry.add_to_hass(rig.hass)
+    registry = er.async_get(rig.hass)
+    old = registry.async_get_or_create(
+        "number", DOMAIN, f"{entry.entry_id}_target_soc", config_entry=entry
+    )
+    assert await rig.hass.config_entries.async_setup(entry.entry_id)
+    await rig.settle()
+    assert registry.async_get(old.entity_id) is None
+    assert registry.async_get_entity_id("number", DOMAIN, f"{entry.entry_id}_period_limit")

@@ -42,6 +42,7 @@ from .const import (
     CONF_PHASES,
     CONF_PRICE_REGIME,
     CONF_PRICE_SOURCE,
+    CONF_CHARGE_LIMIT,
     CONF_SOC_SENSOR,
     CONF_RESERVE_MINUTES,
     CONF_SUBSIDY_THRESHOLD,
@@ -53,7 +54,6 @@ from .const import (
     FULL_RAISE_DELAY,
     DEFAULT_DEPARTURE,
     DEFAULT_PERIOD_LIMIT_KWH,
-    DEFAULT_TARGET_SOC,
     DOMAIN,
     METER_STALE_AFTER,
     MODE_NOW,
@@ -127,7 +127,6 @@ class LadbradorController:
         # The mode Pause interrupted: where "resume" should go back to.
         self.mode_before_pause: str = MODE_SMART
         self.departure: time = time.fromisoformat(DEFAULT_DEPARTURE)
-        self.target_soc: float = DEFAULT_TARGET_SOC
         self.period_limit_kwh: float = DEFAULT_PERIOD_LIMIT_KWH
 
         # Runtime state
@@ -171,6 +170,9 @@ class LadbradorController:
         self.meter = PeriodMeter(self.period)
         self._last_meter_update: datetime | None = None
         self._soc_value: float | None = None
+        # The car's charge limit as last read. Without one, the plan is
+        # for a full battery.
+        self._charge_limit = 100.0
         self._kwh_since_soc = 0.0
         # Grid kWh per battery percent, learned from charging sessions
         configured = float(cfg[CONF_BATTERY_KWH]) / float(cfg[CONF_EFFICIENCY]) / 100
@@ -201,6 +203,8 @@ class LadbradorController:
         watch = [self.cfg[CONF_GRID_POWER], *self.charger.watched_entities]
         if self.cfg.get(CONF_SOC_SENSOR):
             watch.append(self.cfg[CONF_SOC_SENSOR])
+        if self.cfg.get(CONF_CHARGE_LIMIT):
+            watch.append(self.cfg[CONF_CHARGE_LIMIT])
         self._unsubs += [
             async_track_state_change_event(self.hass, watch, self._on_state),
             async_track_time_interval(
@@ -238,7 +242,7 @@ class LadbradorController:
             self.mode,
             self.mode_before_pause,
             self.departure,
-            self.target_soc,
+            self._charge_limit,
             self.period_limit_kwh,
             self.status,
             self.setpoint,
@@ -274,13 +278,6 @@ class LadbradorController:
         self.replan()
         await self._control(force=True)
 
-    async def async_set_target_soc(self, value: float) -> None:
-        self.target_soc = value
-        # A new target: plan again rather than keep the car topped up.
-        self._car_stopped_at = None
-        self.replan()
-        await self._control(force=True)
-
     async def async_set_period_limit(self, value: float) -> None:
         self.period_limit_kwh = value
         self.replan()
@@ -295,6 +292,15 @@ class LadbradorController:
             new_state = event.data.get("new_state")
             if new_state is not None:
                 self.meter.add(new_state.last_changed, self._grid_watts(new_state))
+        if event.data["entity_id"] == self.cfg.get(CONF_CHARGE_LIMIT):
+            before = self._charge_limit
+            if self.charge_limit() != before:
+                # A new limit in the car: plan again rather than keep
+                # the car topped up.
+                self._car_stopped_at = None
+                self.replan()
+                self.hass.async_create_task(self._control(force=True))
+            return
         if event.data["entity_id"] == self.cfg.get(CONF_SOC_SENSOR):
             new = _as_float(event.data.get("new_state"))
             old = _as_float(event.data.get("old_state"))
@@ -444,6 +450,15 @@ class LadbradorController:
             return None
         return _as_float(self.hass.states.get(ent))
 
+    def charge_limit(self) -> float:
+        """The car's charge limit in percent. The last reading stays
+        when the car does not answer."""
+        ent = self.cfg.get(CONF_CHARGE_LIMIT)
+        value = _as_float(self.hass.states.get(ent)) if ent else None
+        if value is not None:
+            self._charge_limit = value
+        return self._charge_limit
+
     @property
     def kwh_per_percent(self) -> float:
         """Grid kWh per battery percent: learned if allowed and known,
@@ -454,13 +469,23 @@ class LadbradorController:
         return self.energy_per_percent.configured
 
     def compute_energy_needed(self) -> float:
-        """kWh from the grid still needed to reach the target."""
+        """kWh from the grid still needed to reach the car's charge limit.
+
+        This is an estimate for the plan. Only the car knows when it is
+        done: a cold battery takes more energy than the estimate (12 Dec
+        2026: 0.92 kWh per percent, 0.76 learned). Until the car stops by
+        itself, the need stays at one percent's energy or more, so the
+        plan always has a slot left and the charging goes on.
+        """
         soc = self.soc()
         if soc is None:
             need = float(self.cfg[CONF_FALLBACK_KWH])
         else:
-            need = max(0.0, self.target_soc - soc) * self.kwh_per_percent
-        return max(0.0, need - self._kwh_since_soc)
+            need = max(0.0, self.charge_limit() - soc) * self.kwh_per_percent
+        need = max(0.0, need - self._kwh_since_soc)
+        if self._connected and self._car_stopped_at is None:
+            need = max(need, self.kwh_per_percent)
+        return need
 
     def _end_session(self) -> None:
         """Learn from the session that ended, then forget it."""
@@ -585,15 +610,14 @@ class LadbradorController:
         if self.setpoint is None:
             self.setpoint = self.charger.dynamic_limit or 0
 
-        # Do we want to charge now?
-        soc = self.soc()
+        # Do we want to charge now? The plan says when. The car says when
+        # it is done: the battery level and the energy count do not.
         if self.charger.status == "completed" and self._car_stopped_at is None:
             self._car_stopped_at = mono
         # Full, or was full: heating the cabin before departure makes the
         # charger report charging again (7 Dec 2026). Refusing current
         # then makes the car heat from its battery and flag an error.
         car_full = self.charger.status == "completed" or self._car_stopped_at is not None
-        reached = soc is not None and soc >= self.target_soc and self.mode != MODE_NOW
         price_free = self._price_free
         no_prices = not self.prices and not price_free
         if self.mode == MODE_PAUSE:
@@ -603,8 +627,6 @@ class LadbradorController:
             # energy limit) so it can heat the cabin from the grid before
             # departure; it draws nothing otherwise.
             want, base_status = True, ST_DONE
-        elif reached:
-            want, base_status = False, ST_DONE
         elif self.mode == MODE_NOW:
             want, base_status = True, ST_CHARGING
         elif no_prices or price_free:
@@ -614,11 +636,7 @@ class LadbradorController:
             want = self.plan.active(now) or (
                 not self.plan.slots and self.energy_needed_kwh > 0
             )
-            if want:
-                base_status = ST_CHARGING
-            else:
-                # Without a battery sensor: the planned energy is delivered.
-                base_status = ST_DONE if self.energy_needed_kwh <= 0 else ST_WAITING
+            base_status = ST_CHARGING if want else ST_WAITING
 
         # How much may we draw?
         stale = self._meter_stale(now)

@@ -34,9 +34,10 @@
       },
       "car": {
         "title": "Car",
-        "description": "Battery capacity is the battery's present capacity, which falls as it wears. Ladbrador learns the grid energy per battery percent from charging sessions and uses it from the second session that moves the battery 10 % or more. Without a battery sensor, Ladbrador charges the fallback energy at each plug-in, or less if the car stops first.",
+        "description": "Battery capacity is the battery's present capacity, which falls as it wears. Ladbrador learns the grid energy per battery percent from charging sessions and uses it from the second session that moves the battery 10 % or more. Ladbrador reads the charge limit from the car to know how much energy to plan for. Without that entity it plans for a full battery; without a battery sensor it plans for the fallback energy at each plug-in. In all cases the car stops the charging, not Ladbrador: set the charge limit in the car.",
         "data": {
           "soc_sensor": "Car battery level (%)",
+          "charge_limit_entity": "Car charge limit (%)",
           "battery_kwh": "Usable battery capacity",
           "efficiency": "Charging efficiency (battery kWh per grid kWh)",
           "learn_energy": "Learn energy per battery percent from charging",
@@ -90,9 +91,10 @@
       },
       "car": {
         "title": "Car",
-        "description": "Battery capacity is the battery's present capacity, which falls as it wears. Ladbrador learns the grid energy per battery percent from charging sessions and uses it from the second session that moves the battery 10 % or more.",
+        "description": "Battery capacity is the battery's present capacity, which falls as it wears. Ladbrador learns the grid energy per battery percent from charging sessions and uses it from the second session that moves the battery 10 % or more. Ladbrador reads the charge limit from the car to know how much energy to plan for. Without that entity it plans for a full battery; without a battery sensor it plans for the fallback energy at each plug-in. In all cases the car stops the charging, not Ladbrador: set the charge limit in the car.",
         "data": {
           "soc_sensor": "Car battery level (%)",
+          "charge_limit_entity": "Car charge limit (%)",
           "battery_kwh": "Usable battery capacity",
           "efficiency": "Charging efficiency",
           "learn_energy": "Learn energy per battery percent from charging",
@@ -149,7 +151,6 @@
       "departure": { "name": "Departure" }
     },
     "number": {
-      "target_soc": { "name": "Target battery level" },
       "period_limit": { "name": "Energy limit per hour" }
     },
     "binary_sensor": {
