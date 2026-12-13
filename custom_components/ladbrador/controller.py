@@ -317,9 +317,9 @@ class LadbradorController:
                 self._kwh_since_soc = 0.0
                 after = self.compute_energy_needed()
                 if self._connected and self._charged_lately() and after > before:
-                    # The car's battery reading lags behind the charging
-                    # (it once reported +1 % after 3.5 kWh). Keep the need
-                    # where it was rather than plan to charge more.
+                    # The car's battery reading lags behind the charging.
+                    # Keep the need where it was rather than plan to
+                    # charge more.
                     self._kwh_since_soc = after - before
                 self.replan()
             self.hass.async_create_task(self._control(force=True))
@@ -472,8 +472,7 @@ class LadbradorController:
         """kWh from the grid still needed to reach the car's charge limit.
 
         This is an estimate for the plan. Only the car knows when it is
-        done: a cold battery takes more energy than the estimate (12 Dec
-        2026: 0.92 kWh per percent, 0.76 learned). Until the car stops by
+        done, and the estimate can be too low. Until the car stops by
         itself, the need stays at one percent's energy or more, so the
         plan always has a slot left and the charging goes on.
         """
@@ -615,8 +614,8 @@ class LadbradorController:
         if self.charger.status == "completed" and self._car_stopped_at is None:
             self._car_stopped_at = mono
         # Full, or was full: heating the cabin before departure makes the
-        # charger report charging again (7 Dec 2026). Refusing current
-        # then makes the car heat from its battery and flag an error.
+        # charger report charging again. Refusing current then makes the
+        # car heat from its battery and flag an error.
         car_full = self.charger.status == "completed" or self._car_stopped_at is not None
         price_free = self._price_free
         no_prices = not self.prices and not price_free
