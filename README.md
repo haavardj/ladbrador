@@ -255,8 +255,8 @@ Then Ladbrador learns this value during charging:
 ### The car stops the charging
 
 The energy needed is an estimate for the plan. Ladbrador does not use it to
-stop the charging. Only the car knows when it is full. For example, a cold
-battery needs more energy for each percent than the estimate.
+stop the charging. Only the car knows when it is full, and the estimate can
+be too low.
 
 - Ladbrador decides when the car can charge: in the cheapest periods, and
   below the limit for each hour.
